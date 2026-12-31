@@ -1,0 +1,165 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+
+	"github.com/jscheier/where-am-i/internal/api"
+	"github.com/jscheier/where-am-i/internal/where"
+)
+
+func runAnalyze(args []string) error {
+	fs := flag.NewFlagSet("analyze", flag.ExitOnError)
+	op := fs.String("op", "measure", "buffer | intersect | union | difference | simplify | measure")
+	a := fs.String("a", "", "GeoJSON file (or - for stdin) for the first geometry")
+	b := fs.String("b", "", "GeoJSON file for the second geometry")
+	meters := fs.Float64("meters", 0, "buffer distance or simplify tolerance, in meters")
+	lat := fs.Float64("lat", 0, "shortcut: build A from a point + -buffer")
+	lon := fs.Float64("lon", 0, "shortcut longitude")
+	buffer := fs.Float64("buffer", 0, "shortcut: buffer this many meters around -lat/-lon")
+	release := fs.String("release", "", "pin an Overture release")
+	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
+	_ = fs.Parse(args)
+
+	var aRaw []byte
+	switch {
+	case *a == "-":
+		b, err := readAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		aRaw = b
+	case *a != "":
+		b, err := os.ReadFile(*a)
+		if err != nil {
+			return err
+		}
+		aRaw = b
+	case *buffer > 0:
+		aRaw = []byte(fmt.Sprintf(`{"type":"Point","coordinates":[%f,%f]}`, *lon, *lat))
+		if *op == "measure" || *op == "area" {
+			*op = "buffer"
+			*meters = *buffer
+		}
+	default:
+		return fmt.Errorf("give -a file.geojson, or -lat/-lon with -buffer")
+	}
+	req := api.GeometryRequest{Op: *op, A: aRaw, Meters: *meters}
+	if *b != "" {
+		bb, err := os.ReadFile(*b)
+		if err != nil {
+			return err
+		}
+		req.B = bb
+	}
+	svc, _, _ := newService(*release, 1<<20, *disk, false)
+
+	// "-buffer 800 -op intersect" means "intersect the 800 m circle with B", so
+	// the circle is built first and becomes A.
+	if *buffer > 0 && *op != "buffer" {
+		c, err := svc.GeometryOp(context.Background(), api.GeometryRequest{Op: "buffer", A: aRaw, Meters: *buffer})
+		if err != nil {
+			return err
+		}
+		req.A = []byte(c.GeoJSON)
+	}
+	res, err := svc.GeometryOp(context.Background(), req)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s: %.0f m2 (%.4f km2)  %.0f m perimeter/length\n", res.Op, res.AreaM2, res.AreaM2/1e6, res.LengthM)
+	if res.Empty {
+		fmt.Println("  (empty result)")
+		return nil
+	}
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, []byte(res.GeoJSON), "", " "); err == nil {
+		os.Stdout.Write(pretty.Bytes())
+	} else {
+		fmt.Println(res.GeoJSON)
+	}
+	fmt.Println()
+	return nil
+}
+
+func runStats(args []string) error {
+	fs := flag.NewFlagSet("stats", flag.ExitOnError)
+	lat := fs.Float64("lat", 0, "centre latitude (with -lon and -radius)")
+	lon := fs.Float64("lon", 0, "centre longitude")
+	radius := fs.Float64("radius", 300, "radius in meters")
+	polyFile := fs.String("polygon", "", "GeoJSON Polygon/MultiPolygon to count inside, instead of a radius")
+	categories := fs.String("category", "", "comma-separated categories to count")
+	name := fs.String("name", "", "only places whose name contains this text")
+	limit := fs.Int("limit", 500, "how many features to read")
+	openOnly := fs.Bool("open", false, "only operating places")
+	maxRG := fs.Int("max-rg", 8, "row groups per file")
+	budget := fs.Int64("budget", 32, "megabytes this query may fetch")
+	asJSON := fs.Bool("json", false, "print the api.StatsResult as JSON")
+	release := fs.String("release", "", "pin an Overture release")
+	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
+	_ = fs.Parse(args)
+
+	svc, f, _ := newService(*release, 1<<20, *disk, false)
+	svc.MaxRowGroups = *maxRG
+	svc.ByteBudget = *budget << 20
+	req := api.StatsRequest{
+		Point:    &api.Point{Lon: *lon, Lat: *lat},
+		RadiusM:  *radius,
+		Limit:    *limit,
+		OpenOnly: *openOnly,
+		Name:     *name,
+	}
+	if *categories != "" {
+		req.Categories = splitCommas(*categories)
+	}
+	if *polyFile != "" {
+		b, err := os.ReadFile(*polyFile)
+		if err != nil {
+			return err
+		}
+		req.Polygon = b
+		req.Point = nil
+	}
+	f.ResetStats()
+	res, err := svc.PolygonStats(context.Background(), req)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(res)
+	}
+	fmt.Printf("%d places over %.4f km2 (%.0f per km2)\n", res.Count, res.AreaKM2, res.DensityPerKM2)
+	for i, c := range res.ByCategory {
+		if i == 12 {
+			fmt.Println("  …")
+			break
+		}
+		fmt.Printf("  %-28s %d\n", c.Category, c.Count)
+	}
+	st := f.Stats()
+	fmt.Printf("  release %s  %d GET %5.2f MB\n", res.Release, st.Gets, float64(st.Bytes)/1e6)
+	return nil
+}
+
+func readAll(r interface{ Read([]byte) (int, error) }) ([]byte, error) {
+	var buf []byte
+	tmp := make([]byte, 4096)
+	for {
+		n, err := r.Read(tmp)
+		buf = append(buf, tmp[:n]...)
+		if err != nil {
+			if err.Error() == "EOF" {
+				return buf, nil
+			}
+			return buf, err
+		}
+	}
+}
+
+var _ = where.DefaultByteBudget

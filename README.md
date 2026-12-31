@@ -307,6 +307,55 @@ Two sources, because they answer different questions:
   because 477 M addresses cannot be searched by name globally: pass the fix
   neighbourhood (`-lat/-lon`) and the radius.
 
+## Spatial analysis
+
+The geometry engine is [`peterstace/simplefeatures`](https://github.com/peterstace/simplefeatures):
+pure Go, no cgo, implementing the OpenGIS Simple Features spec with the
+overlay operations machine-translated from JTS and checked against it. Buffer,
+intersect, union, difference, simplify, predicates, area, length, centroid and
+envelope all come from there; `internal/geom` is a thin wrapper that handles the
+one thing the library cannot know — that our coordinates are degrees and the
+question is in metres.
+
+```sh
+$ ./whereami analyze -lat 37.738478 -lon -122.144079 -buffer 500
+buffer: 784137 m2 (0.7841 km2)  3140 m perimeter/length     # π·500² = 785398
+
+$ ./whereami analyze -op intersect -lat 37.738478 -lon -122.144079 \
+    -buffer 800 -b box.geojson
+intersect: 967806 m2 (0.9678 km2)  3891 m perimeter/length
+
+$ ./whereami stats -lat 37.738478 -lon -122.144079 -radius 300
+40 places over 0.2823 km2 (142 per km2)
+  christian_place_of_worship   3
+  gym                          3
+  automotive_repair            2
+```
+
+Operations that work today: **buffer** (metres), **clip/intersect**, **union**,
+**difference**, **simplify**, **area**, **perimeter/length**, **envelope**,
+**centroid**, **point-in-polygon** (POI polygon search, whoami containment),
+**select-in-polygon with a category histogram and density** (`stats`), and
+**spatial join** in the weak sense — POI features carry the division chain from
+`whoami`, so an agent can group places by neighbourhood.
+
+What it is not:
+- **Planar, locally projected.** Buffers and areas are computed on an
+  equirectangular plane about the geometry's centre: correct to <1% at the scale
+  of a neighbourhood or a city, wrong for a buffer spanning a continent. There is
+  no geodesic buffer.
+- **No topology repair.** A self-intersecting input polygon makes the overlay
+  operations return an error rather than silently fixing it.
+- **No line-of-sight, routing, isochrones or heatmaps.** Those need more than a
+  geometry engine.
+- **Not streaming.** A polygon search reads the row groups that intersect the
+  bounding box, then filters; a continental polygon is many row groups.
+
+MCP tools for analysis: `geometry_op` (buffer/intersect/union/difference/
+simplify/measure on GeoJSON) and `poi_stats` (count inside an area, histogram by
+category, area and density). Both are also on REST as `/v1/geometry` and
+`/v1/stats`.
+
 ## REST and MCP
 
 ```sh
@@ -324,6 +373,8 @@ $ curl -X POST localhost:8787/v1/poi -d '{"polygon":{...},"categories":["cafe"]}
 | `GET /v1/reverse` | `reverse_geocode` |
 | `GET /v1/geocode` | `geocode` |
 | `GET/POST /v1/poi` | `poi_search` |
+| `POST /v1/geometry` | `geometry_op` |
+| `POST /v1/stats` | `poi_stats` |
 
 The MCP server is stdio, so stdout carries JSON-RPC only and every diagnostic
 goes to stderr:

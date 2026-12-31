@@ -47,6 +47,10 @@ func main() {
 		err = runWarm(os.Args[2:])
 	case "prune":
 		err = runPrune(os.Args[2:])
+	case "analyze":
+		err = runAnalyze(os.Args[2:])
+	case "stats":
+		err = runStats(os.Args[2:])
 	case "poi":
 		err = runPOI(os.Args[2:])
 	case "tile":
@@ -74,6 +78,8 @@ func usage() {
 commands:
   whoami   report the administrative chain around a fix
   poi      search places by radius or polygon, filtered by category
+  analyze  geometry ops on GeoJSON: buffer, intersect, union, difference, measure
+  stats    count places inside an area, by category, with density
   reverse  nearest addresses plus the admin chain for a fix
   geocode  resolve a place name or address
   index    build the division name index (one pass over the divisions theme)

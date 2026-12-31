@@ -309,6 +309,26 @@ Dependencies (all pure Go, no CGO):
   English alone), `geocode -lang ml` labels the hit കൂത്തുപറമ്പ്, and a Malayalam
   query finds the place even though the primary name is English.
 
+## 5c. Geometry: what the ecosystem offers, and what we took
+
+Survey of cgo-free Go options, for the record:
+
+| library | what it gives | verdict |
+|---|---|---|
+| `peterstace/simplefeatures` | OpenGIS Simple Features, buffer/intersect/union/difference/simplify, predicates, prepared geometries, WKB/WKT/GeoJSON; overlay ops are a machine translation of JTS checked against JVM JTS | **chosen** — the only one that does real overlay *and* buffer in pure Go |
+| `akavel/polyclip-go`, `engelsjk/polygol` | Martinez-Rueda boolean clipping (union/intersect/difference/xor) on polygons | good and small if you only need clipping; no buffer, no lines/points |
+| `golang/geo/s2` | spherical geometry: cell covering, polygon boolean ops on the sphere, caps | the right tool for planet-scale radius/index work; no planar buffer, different mental model |
+| `tidwall/geojson` + `tidwall/geometry` | predicates (within/intersects), point-to-line distance, circles (Tile38's guts) | what we already use for cheap predicates; no overlay |
+| `paulmach/orb` | geometry types, planar helpers, geojson/mvt encodings | handy, but overlay came from an external clipper |
+
+Taken: simplefeatures behind `internal/geom`, which projects to a local metre
+plane for buffers/areas (an equirectangular plane about the geometry's centre:
+<1% error at city scale) and leaves the overlay maths to the library.
+
+New surface: `geometry_op` (buffer/intersect/union/difference/simplify/measure)
+and `poi_stats` (select-in-polygon with a category histogram and density), on
+MCP and as `/v1/geometry` and `/v1/stats`.
+
 ## 6. Milestones
 
 0. **Spike: done.** Verified range reads, release layout, row-group spatial

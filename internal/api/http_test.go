@@ -24,6 +24,12 @@ func (f *fakeService) Geocode(ctx context.Context, req GeocodeRequest) (GeocodeR
 func (f *fakeService) POI(ctx context.Context, req POIRequest) (POIResult, error) {
 	return POIResult{Release: "test", Count: len(req.Categories)}, nil
 }
+func (f *fakeService) GeometryOp(ctx context.Context, req GeometryRequest) (GeometryResult, error) {
+	return GeometryResult{Op: req.Op, AreaM2: 1}, nil
+}
+func (f *fakeService) PolygonStats(ctx context.Context, req StatsRequest) (StatsResult, error) {
+	return StatsResult{Release: "test", Count: 0}, nil
+}
 
 func TestWhoAmIHandler(t *testing.T) {
 	f := &fakeService{}
@@ -84,6 +90,43 @@ func TestPOIHandlerPost(t *testing.T) {
 	defer bad.Body.Close()
 	if bad.StatusCode != http.StatusBadRequest {
 		t.Fatalf("bad body: status = %d", bad.StatusCode)
+	}
+}
+
+func TestGeometryAndStatsHandlers(t *testing.T) {
+	srv := httptest.NewServer(Handler(&fakeService{}))
+	defer srv.Close()
+
+	body := `{"op":"buffer","a":{"type":"Point","coordinates":[1,2]},"meters":100}`
+	res, err := http.Post(srv.URL+"/v1/geometry", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var out GeometryResult
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Op != "buffer" {
+		t.Fatalf("op = %q", out.Op)
+	}
+
+	bad, err := http.Post(srv.URL+"/v1/geometry", "application/json", strings.NewReader("{"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bad.Body.Close()
+	if bad.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad geometry body: status %d", bad.StatusCode)
+	}
+
+	res2, err := http.Post(srv.URL+"/v1/stats", "application/json", strings.NewReader(`{"radius_m":250}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res2.Body.Close()
+	if res2.StatusCode != http.StatusOK {
+		t.Fatalf("stats status %d", res2.StatusCode)
 	}
 }
 

@@ -46,6 +46,24 @@ type POIInput struct {
 	Detail     bool     `json:"detail,omitempty" jsonschema:"also return address, website and phone (more expensive)"`
 }
 
+type GeometryInput struct {
+	Op     string  `json:"op" jsonschema:"buffer, intersect, union, difference, simplify or measure"`
+	A      string  `json:"a" jsonschema:"GeoJSON geometry, Feature or FeatureCollection"`
+	B      string  `json:"b,omitempty" jsonschema:"second geometry for intersect/union/difference"`
+	Meters float64 `json:"meters,omitempty" jsonschema:"buffer distance or simplify tolerance in metres"`
+}
+
+type StatsInput struct {
+	Lat        *float64 `json:"lat,omitempty" jsonschema:"centre latitude, with lon and radius_m"`
+	Lon        *float64 `json:"lon,omitempty" jsonschema:"centre longitude"`
+	RadiusM    float64  `json:"radius_m,omitempty" jsonschema:"radius in meters, default 250"`
+	Polygon    string   `json:"polygon,omitempty" jsonschema:"GeoJSON Polygon or MultiPolygon to count inside"`
+	Categories []string `json:"categories,omitempty" jsonschema:"optional category filter"`
+	Name       string   `json:"name,omitempty" jsonschema:"optional name filter"`
+	Limit      int      `json:"limit,omitempty"`
+	OpenOnly   bool     `json:"open_only,omitempty"`
+}
+
 // MCPServer builds the stdio MCP server over the same four operations.
 func MCPServer(svc Service) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "whereami", Version: "0.3.0"}, nil)
@@ -123,6 +141,55 @@ func MCPServer(svc Service) *mcp.Server {
 		}
 		if b.Len() == 0 {
 			b.WriteString("nothing found")
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: b.String()}}}, res, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "geometry_op",
+		Description: "Run planar geometry on GeoJSON: buffer a shape by metres, intersect/union/difference two shapes, simplify, or just measure area and perimeter. Use it for 'how big is this', 'clip this to that', 'what is within 500 m of here'.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in GeometryInput) (*mcp.CallToolResult, GeometryResult, error) {
+		req := GeometryRequest{Op: in.Op, A: []byte(in.A), Meters: in.Meters}
+		if in.B != "" {
+			req.B = []byte(in.B)
+		}
+		res, err := svc.GeometryOp(ctx, req)
+		if err != nil {
+			return errorResult(err), GeometryResult{}, nil
+		}
+		text := fmt.Sprintf("%s: area %.0f m2 (%.4f km2), length %.0f m", res.Op, res.AreaM2, res.AreaM2/1e6, res.LengthM)
+		if res.Empty {
+			text += " — empty result"
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, res, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "poi_stats",
+		Description: "Count points of interest inside a polygon or a radius and return a histogram by category with the area and density. Use it for 'how many coffee shops are in this neighbourhood' or 'what kinds of places are within 500 m'.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in StatsInput) (*mcp.CallToolResult, StatsResult, error) {
+		req := StatsRequest{RadiusM: in.RadiusM, Categories: in.Categories, Name: in.Name, Limit: in.Limit, OpenOnly: in.OpenOnly}
+		if in.Lat != nil && in.Lon != nil {
+			req.Point = &Point{Lon: *in.Lon, Lat: *in.Lat}
+		}
+		if in.Polygon != "" {
+			req.Polygon = []byte(in.Polygon)
+		}
+		res, err := svc.PolygonStats(ctx, req)
+		if err != nil {
+			return errorResult(err), StatsResult{}, nil
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "%d places over %.4f km2 (%.0f per km2)", res.Count, res.AreaKM2, res.DensityPerKM2)
+		if len(res.ByCategory) > 0 {
+			b.WriteString("\n")
+			for i, c := range res.ByCategory {
+				if i == 8 {
+					b.WriteString("…")
+					break
+				}
+				fmt.Fprintf(&b, "%s: %d\n", c.Category, c.Count)
+			}
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: b.String()}}}, res, nil
 	})

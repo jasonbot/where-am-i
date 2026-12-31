@@ -43,6 +43,24 @@ func Handler(svc Service) http.Handler {
 		res, err := svc.Reverse(r.Context(), req)
 		respond(w, res, err)
 	})
+	mux.HandleFunc("POST /v1/geometry", func(w http.ResponseWriter, r *http.Request) {
+		var req GeometryRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("bad JSON body: %v", err))
+			return
+		}
+		res, err := svc.GeometryOp(r.Context(), req)
+		respond(w, res, err)
+	})
+	mux.HandleFunc("POST /v1/stats", func(w http.ResponseWriter, r *http.Request) {
+		var req StatsRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("bad JSON body: %v", err))
+			return
+		}
+		res, err := svc.PolygonStats(r.Context(), req)
+		respond(w, res, err)
+	})
 	mux.HandleFunc("GET /v1/geocode", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		req := GeocodeRequest{Query: q.Get("q"), Limit: int(atof(q.Get("limit"))), Lang: q.Get("lang")}

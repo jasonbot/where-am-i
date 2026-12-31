@@ -19,6 +19,8 @@ type Service interface {
 	Reverse(ctx context.Context, req ReverseRequest) (ReverseResult, error)
 	WhoAmI(ctx context.Context, req WhoAmIRequest) (WhoAmIResult, error)
 	POI(ctx context.Context, req POIRequest) (POIResult, error)
+	GeometryOp(ctx context.Context, req GeometryRequest) (GeometryResult, error)
+	PolygonStats(ctx context.Context, req StatsRequest) (StatsResult, error)
 }
 
 // Point is a lon/lat pair.
@@ -144,4 +146,53 @@ type POIResult struct {
 	Items   []POIHit `json:"items"`
 	// Truncated is set when the request hit a row-group or byte budget.
 	Truncated bool `json:"truncated,omitempty"`
+}
+
+// GeometryRequest is one analytical operation on GeoJSON input.
+type GeometryRequest struct {
+	Op     string          `json:"op" jsonschema:"one of buffer, intersect, union, difference, simplify, measure"`
+	A      json.RawMessage `json:"a" jsonschema:"GeoJSON geometry, Feature or FeatureCollection"`
+	B      json.RawMessage `json:"b,omitempty" jsonschema:"second geometry, for intersect/union/difference"`
+	Meters float64         `json:"meters,omitempty" jsonschema:"buffer distance or simplify tolerance, in meters"`
+}
+
+// GeometryResult carries the resulting geometry and its measurements.
+type GeometryResult struct {
+	Op string `json:"op"`
+	// GeoJSON is the resulting geometry as GeoJSON text.
+	GeoJSON string    `json:"geojson,omitempty"`
+	AreaM2  float64   `json:"area_m2"`
+	LengthM float64   `json:"length_m"` // perimeter for polygons
+	BBox    []float64 `json:"bbox,omitempty"`
+	Empty   bool      `json:"empty"`
+}
+
+// StatsRequest counts features inside an area.
+type StatsRequest struct {
+	Point         *Point          `json:"point,omitempty"`
+	RadiusM       float64         `json:"radius_m,omitempty"`
+	Polygon       json.RawMessage `json:"polygon,omitempty" jsonschema:"GeoJSON Polygon or MultiPolygon"`
+	Categories    []string        `json:"categories,omitempty"`
+	Name          string          `json:"name,omitempty"`
+	Limit         int             `json:"limit,omitempty"`
+	OpenOnly      bool            `json:"open_only,omitempty"`
+	MinConfidence float64         `json:"min_confidence,omitempty"`
+}
+
+// CategoryCount is one row of the histogram.
+type CategoryCount struct {
+	Category string `json:"category"`
+	Count    int    `json:"count"`
+}
+
+// StatsResult is the count, the histogram, the area and the density.
+type StatsResult struct {
+	Release       string          `json:"release"`
+	Count         int             `json:"count"`
+	AreaKM2       float64         `json:"area_km2"`
+	DensityPerKM2 float64         `json:"density_per_km2"`
+	ByCategory    []CategoryCount `json:"by_category,omitempty"`
+	Items         []POIHit        `json:"items,omitempty"`
+	Truncated     bool            `json:"truncated,omitempty"`
+	Note          string          `json:"note,omitempty"`
 }
