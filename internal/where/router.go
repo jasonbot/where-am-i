@@ -308,6 +308,7 @@ func (r *Router) add(net Network) {
 	}
 	r.Stats.Segments = len(r.segID)
 	r.Stats.Nodes = len(r.g.Nodes)
+	r.g.comp = nil // the graph grew: components must be recomputed
 }
 
 // node returns the index for a connector, adding it if new.
@@ -348,8 +349,9 @@ func (r *Router) Route(fromLon, fromLat, toLon, toLat float64) (Route, error) {
 	for attempt := 0; attempt <= r.opt.MaxLoads; attempt++ {
 		// Try the few nearest nodes at each end: the closest can be an isolated
 		// stub, and the real road is a few metres further away.
-		fromNodes, fromDists := r.g.NearestN(fromLon, fromLat, 3)
-		toNodes, toDists := r.g.NearestN(toLon, toLat, 3)
+		minSize := 20
+		fromNodes, fromDists := r.g.NearestUsable(fromLon, fromLat, 3, minSize)
+		toNodes, toDists := r.g.NearestUsable(toLon, toLat, 3, minSize)
 		if len(fromNodes) == 0 || len(toNodes) == 0 {
 			return Route{}, fmt.Errorf("where: no %s network loaded near the ends", r.opt.Mode)
 		}

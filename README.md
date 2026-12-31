@@ -506,13 +506,30 @@ three-node footway island.
 
 `-bbox` still exists when you want an area extracted up front.
 
+Snapping is component-aware: a graph built from a few row groups fragments into
+thousands of components, most of them two-node driveway stubs, and the nearest
+node to a bar is usually one of those. Snapping therefore only considers nodes in
+a component of at least 20, preferring the biggest component within a kilometre,
+which took bike routing from "impossible however far the search widened" to
+working everywhere it was tried.
+
+Worked example, Taylor's Bar and Grill to The Flamingo, Redlands CA:
+
+```sh
+$ whereami route -from 34.04779886,-117.21945157 -to 34.05834824836519,-117.18221957293684 -mode bike
+on demand: 1 loads, 42710 segments, 55651 nodes, 0.0 MB, 1.3s
+bike route: 4007 m, 14.8 min, 38 nodes (snapped 72 m / 46 m)
+   1644 m    6.1 min  Barton Road
+   1755 m    6.5 min  Brookside Avenue
+    268 m    1.0 min  West Citrus Avenue
+    339 m    1.3 min  Orange Street
+```
+
+OSRM's bike route for the same pair is 4 092 m and 17.4 min: 2% longer, and the
+time difference is the cost model again — ours has no junction delay.
+
 Limits, measured rather than guessed:
 
-- **Bike does not always connect.** Across Portland → Gresham the car and foot
-  networks join up and the bike graph does not, even after widening 15 times and
-  allowing trunk roads and footways at walking pace — the bike-permitted
-  crossing through that corridor is missing in the data (or in my class set,
-  which is honest hand-waving either way). City-scale bike routes work.
 - No turn restrictions yet (`prohibited_transitions` is in the data, not in the
   router), no elevation, no transit, no access-restriction time windows, and one
   query at a time — a country needs contraction hierarchies.

@@ -346,6 +346,7 @@ type Graph struct {
 	XY      [][2]float64 // lon/lat per node
 	adj     [][]halfEdge // outgoing edges
 	nodeIdx map[string]int
+	comp    *components // invalidated whenever the graph grows
 }
 
 type halfEdge struct {
@@ -473,6 +474,98 @@ func (g *Graph) Nearest(lon, lat float64) (int, float64) {
 		return -1, dists[0]
 	}
 	return nodes[0], dists[0]
+}
+
+// compID and compSize are the connected components, computed on demand and
+// thrown away when the graph grows.
+type components struct {
+	id   []int
+	size []int
+}
+
+// EnsureComponents labels every node with its component.
+func (g *Graph) EnsureComponents() *components {
+	if g.comp != nil {
+		return g.comp
+	}
+	c := &components{id: make([]int, len(g.Nodes)), size: nil}
+	for i := range c.id {
+		c.id[i] = -1
+	}
+	for i := range g.Nodes {
+		if c.id[i] >= 0 {
+			continue
+		}
+		label := len(c.size)
+		queue := []int{i}
+		c.id[i] = label
+		n := 0
+		for len(queue) > 0 {
+			x := queue[0]
+			queue = queue[1:]
+			n++
+			for _, e := range g.adj[x] {
+				if c.id[e.to] < 0 {
+					c.id[e.to] = label
+					queue = append(queue, e.to)
+				}
+			}
+		}
+		c.size = append(c.size, n)
+	}
+	g.comp = c
+	return c
+}
+
+// NearestUsable returns the closest nodes that sit in a real component, best
+// first: the nearest node to a bar can be a two-node driveway stub, and routing
+// from there is impossible however far the search widens. Components smaller
+// than minSize are skipped, and the largest component within reach is preferred.
+func (g *Graph) NearestUsable(lon, lat float64, n int, minSize int) ([]int, []float64) {
+	c := g.EnsureComponents()
+	type cand struct {
+		node int
+		dist float64
+		size int
+	}
+	var cands []cand
+	for i, xy := range g.XY {
+		d := geo.DistanceM(lon, lat, xy[0], xy[1])
+		if d > 1000 {
+			continue
+		}
+		sz := c.size[c.id[i]]
+		if sz < minSize {
+			continue
+		}
+		cands = append(cands, cand{node: i, dist: d, size: sz})
+	}
+	if len(cands) == 0 {
+		return g.NearestN(lon, lat, n)
+	}
+	sort.SliceStable(cands, func(a, b int) bool {
+		if cands[a].size != cands[b].size {
+			return cands[a].size > cands[b].size
+		}
+		return cands[a].dist < cands[b].dist
+	})
+	// One candidate per component, nearest first within the biggest ones.
+	nodes := make([]int, 0, n)
+	dists := make([]float64, 0, n)
+	seenComp := map[int]bool{}
+	for _, cd := range cands {
+		label := c.id[cd.node]
+		if seenComp[label] {
+			continue
+		}
+		seenComp[label] = true
+		nodes = append(nodes, cd.node)
+		dists = append(dists, cd.dist)
+		if len(nodes) == n {
+			break
+		}
+	}
+	return nodes, dists
 }
 
 // NearestN returns the n closest nodes with their distances. Snapping to the
