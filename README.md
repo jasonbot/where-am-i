@@ -385,10 +385,24 @@ buffer: 49562829 m2 (49.5628 km2)  30381 m  source ref  ref geo_b190be54664e
   keeps appearing, so a city spanning four tiles is stitched back into one
   polygon (San Leandro read 8 km² from one tile, 40.1 km² stitched, against a real
   40.2 km²).
-- **Place and address GERS ids** are returned in results (`gers_id`) so an agent
-  can dedupe, join and cite them, but they are *not* resolvable to geometry:
-  there is no id index over 99 M places, so a lookup by place id would be a scan.
-  Use the point a search already gave you.
+- **Every id a result carries can be handed back**, as long as you also pass the
+  point the result already gave you — that hint is what turns a scan into a
+  lookup:
+
+  | id | comes from | resolves to | how |
+  |---|---|---|---|
+  | `division_id` | `where_am_i`, `geocode`, `reverse_geocode` | polygon | the divisions tiles, stitched across clips |
+  | `gers_id` (place) | `poi_search` | point | the z14 places tile at the hint |
+  | `gers_id` (address) | `reverse_geocode` | point | the address row group at the hint |
+  | `ref` (`geo_…`) | any geometry result | geometry | the shape store |
+
+  ```jsonc
+  {"op":"buffer","place_id":"9fe29ef4-…","hint_lat":37.738478,"hint_lon":-122.144079,"meters":150}
+  → {"source":"place","area_m2":70572,"ref":"geo_b8d986cdc312"}
+  ```
+
+  Without a hint there is nothing to look in: Overture is indexed spatially, not
+  by id, so an id alone means scanning 99 M places. The hint is never guessed.
 
 ## REST and MCP
 

@@ -334,9 +334,11 @@ Handles instead of payloads: every result returns a content-addressed `ref`
 input accepts one; division ids resolve to real polygons by searching the tile
 that holds the hint point and stitching the neighbouring tiles (tile geometry is
 clipped, so a single tile under-reported San Leandro as 8 km² against a real
-40.2 — stitched it reads 40.1). Place and address GERS ids are returned for
-joining but are not resolvable: Overture indexes spatially, so id lookup over
-99 M places would be a scan.
+40.2 — stitched it reads 40.1). All three id kinds resolve
+given the hint point every result carries: `division_id` to a stitched polygon,
+place `gers_id` to its point from the z14 tile, address `gers_id` to its point
+from the address row group. Without a hint there is nothing to look in —
+Overture indexes spatially, so an id alone is a scan over 99 M places.
 
 ## 6. Milestones
 

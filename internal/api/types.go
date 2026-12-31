@@ -151,16 +151,18 @@ type POIResult struct {
 // GeometryRequest is one analytical operation on GeoJSON input.
 type GeometryRequest struct {
 	Op string `json:"op" jsonschema:"one of buffer, intersect, union, difference, simplify, measure"`
-	// A is inline GeoJSON, or give ARef (a geo_* handle from an earlier result)
-	// or DivisionID (an Overture division id, which needs a hint point).
+	// A is inline GeoJSON, or an ARef handle, or one of the feature ids below
+	// (which need hint_lat/hint_lon, the point every search result carries).
 	A          json.RawMessage `json:"a,omitempty" jsonschema:"GeoJSON geometry, Feature or FeatureCollection"`
 	ARef       string          `json:"a_ref,omitempty" jsonschema:"reference to a geometry returned earlier, e.g. geo_1a2b3c4d5e6f"`
-	DivisionID string          `json:"division_id,omitempty" jsonschema:"Overture division id; needs division_lat/division_lon as a hint"`
+	DivisionID string          `json:"division_id,omitempty" jsonschema:"Overture division id from where_am_i"`
+	PlaceID    string          `json:"place_id,omitempty" jsonschema:"GERS place id from poi_search"`
+	AddressID  string          `json:"address_id,omitempty" jsonschema:"address id from reverse_geocode"`
 	B          json.RawMessage `json:"b,omitempty" jsonschema:"second geometry, for intersect/union/difference"`
 	BRef       string          `json:"b_ref,omitempty" jsonschema:"reference to a second geometry returned earlier"`
 	Meters     float64         `json:"meters,omitempty" jsonschema:"buffer distance or simplify tolerance, in meters"`
-	Lat        *float64        `json:"division_lat,omitempty" jsonschema:"hint latitude inside the division"`
-	Lon        *float64        `json:"division_lon,omitempty" jsonschema:"hint longitude inside the division"`
+	HintLat    *float64        `json:"hint_lat,omitempty" jsonschema:"the feature's latitude; required with any id"`
+	HintLon    *float64        `json:"hint_lon,omitempty" jsonschema:"the feature's longitude; required with any id"`
 }
 
 // GeometryResult carries the resulting geometry and its measurements.
@@ -191,6 +193,7 @@ type StatsRequest struct {
 	// Either inline Polygon, PolygonRef (geo_*) or DivisionID with a point hint.
 	PolygonRef string `json:"polygon_ref,omitempty" jsonschema:"reference to a geometry returned earlier, e.g. geo_1a2b3c4d5e6f"`
 	DivisionID string `json:"division_id,omitempty" jsonschema:"Overture division id to count inside; the point is used as a hint"`
+	PlaceID    string `json:"place_id,omitempty" jsonschema:"GERS place id whose geometry bounds the count (a place is a point, so this is rarely what you want)"`
 }
 
 // CategoryCount is one row of the histogram.
@@ -201,7 +204,9 @@ type CategoryCount struct {
 
 // StatsResult is the count, the histogram, the area and the density.
 type StatsResult struct {
-	Release       string          `json:"release"`
+	Release string `json:"release"`
+	// Ref identifies the area that was counted, for chaining onward.
+	Ref           string          `json:"ref,omitempty"`
 	Count         int             `json:"count"`
 	AreaKM2       float64         `json:"area_km2"`
 	DensityPerKM2 float64         `json:"density_per_km2"`

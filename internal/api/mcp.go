@@ -47,15 +47,18 @@ type POIInput struct {
 }
 
 type GeometryInput struct {
-	Op          string   `json:"op" jsonschema:"buffer, intersect, union: difference, simplify or measure"`
-	A           string   `json:"a,omitempty" jsonschema:"GeoJSON geometry, Feature or FeatureCollection"`
-	ARef        string   `json:"a_ref,omitempty" jsonschema:"a ref from an earlier result (geo_...), instead of a"`
-	B           string   `json:"b,omitempty" jsonschema:"second geometry for intersect/union/difference"`
-	BRef        string   `json:"b_ref,omitempty" jsonschema:"a ref for the second geometry"`
-	DivisionID  string   `json:"division_id,omitempty" jsonschema:"Overture division id to use as a, with division_lat/division_lon as a hint"`
-	DivisionLat *float64 `json:"division_lat,omitempty"`
-	DivisionLon *float64 `json:"division_lon,omitempty"`
-	Meters      float64  `json:"meters,omitempty" jsonschema:"buffer distance or simplify tolerance in metres"`
+	Op   string `json:"op" jsonschema:"buffer, intersect, union: difference, simplify or measure"`
+	A    string `json:"a,omitempty" jsonschema:"GeoJSON geometry, Feature or FeatureCollection"`
+	ARef string `json:"a_ref,omitempty" jsonschema:"a ref from an earlier result (geo_...), instead of a"`
+	B    string `json:"b,omitempty" jsonschema:"second geometry for intersect/union/difference"`
+	BRef string `json:"b_ref,omitempty" jsonschema:"a ref for the second geometry"`
+	// Any one of these ids can stand in for "a", with the hint point.
+	DivisionID string   `json:"division_id,omitempty" jsonschema:"Overture division id from where_am_i"`
+	PlaceID    string   `json:"place_id,omitempty" jsonschema:"GERS place id from poi_search"`
+	AddressID  string   `json:"address_id,omitempty" jsonschema:"address id from reverse_geocode"`
+	HintLat    *float64 `json:"hint_lat,omitempty" jsonschema:"the feature's latitude; required with any id"`
+	HintLon    *float64 `json:"hint_lon,omitempty" jsonschema:"the feature's longitude; required with any id"`
+	Meters     float64  `json:"meters,omitempty" jsonschema:"buffer distance or simplify tolerance in metres"`
 }
 
 type StatsInput struct {
@@ -65,6 +68,7 @@ type StatsInput struct {
 	Polygon    string   `json:"polygon,omitempty" jsonschema:"GeoJSON Polygon or MultiPolygon to count inside"`
 	PolygonRef string   `json:"polygon_ref,omitempty" jsonschema:"a ref from an earlier result (geo_...), instead of polygon"`
 	DivisionID string   `json:"division_id,omitempty" jsonschema:"Overture division id to count inside, with lat/lon as a hint"`
+	PlaceID    string   `json:"place_id,omitempty" jsonschema:"count inside the polygon of this place's division? usually division_id is what you want"`
 	Categories []string `json:"categories,omitempty" jsonschema:"optional category filter"`
 	Name       string   `json:"name,omitempty" jsonschema:"optional name filter"`
 	Limit      int      `json:"limit,omitempty"`
@@ -156,8 +160,9 @@ func MCPServer(svc Service) *mcp.Server {
 		Name:        "geometry_op",
 		Description: "Run planar geometry on GeoJSON: buffer a shape by metres, intersect/union/difference two shapes, simplify, or just measure area and perimeter. Use it for 'how big is this', 'clip this to that', 'what is within 500 m of here'.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in GeometryInput) (*mcp.CallToolResult, GeometryResult, error) {
-		req := GeometryRequest{Op: in.Op, ARef: in.ARef, BRef: in.BRef, DivisionID: in.DivisionID, Meters: in.Meters}
-		req.Lat, req.Lon = in.DivisionLat, in.DivisionLon
+		req := GeometryRequest{Op: in.Op, ARef: in.ARef, BRef: in.BRef, Meters: in.Meters,
+			DivisionID: in.DivisionID, PlaceID: in.PlaceID, AddressID: in.AddressID}
+		req.HintLat, req.HintLon = in.HintLat, in.HintLon
 		if in.A != "" {
 			req.A = []byte(in.A)
 		}

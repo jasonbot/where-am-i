@@ -20,6 +20,8 @@ func runAnalyze(args []string) error {
 	aRef := fs.String("a-ref", "", "reference to an earlier geometry (geo_...) instead of -a")
 	bRef := fs.String("b-ref", "", "reference to an earlier geometry instead of -b")
 	division := fs.String("division", "", "Overture division id to use as A (needs -lat/-lon as a hint)")
+	place := fs.String("place", "", "GERS place id to use as A (needs -lat/-lon as a hint)")
+	address := fs.String("address", "", "address id to use as A (needs -lat/-lon as a hint)")
 	meters := fs.Float64("meters", 0, "buffer distance or simplify tolerance, in meters")
 	lat := fs.Float64("lat", 0, "shortcut: build A from a point + -buffer")
 	lon := fs.Float64("lon", 0, "shortcut longitude")
@@ -42,7 +44,7 @@ func runAnalyze(args []string) error {
 			return err
 		}
 		aRaw = b
-	case *aRef != "" || *division != "":
+	case *aRef != "" || *division != "" || *place != "" || *address != "":
 		// geometry comes from the ref or the division id
 	case *buffer > 0:
 		aRaw = []byte(fmt.Sprintf(`{"type":"Point","coordinates":[%f,%f]}`, *lon, *lat))
@@ -53,10 +55,11 @@ func runAnalyze(args []string) error {
 	default:
 		return fmt.Errorf("give -a file.geojson, or -lat/-lon with -buffer")
 	}
-	req := api.GeometryRequest{Op: *op, A: aRaw, Meters: *meters, ARef: *aRef, BRef: *bRef, DivisionID: *division}
-	if *division != "" {
+	req := api.GeometryRequest{Op: *op, A: aRaw, Meters: *meters, ARef: *aRef, BRef: *bRef,
+		DivisionID: *division, PlaceID: *place, AddressID: *address}
+	if *division != "" || *place != "" || *address != "" {
 		latv, lonv := *lat, *lon
-		req.Lat, req.Lon = &latv, &lonv
+		req.HintLat, req.HintLon = &latv, &lonv
 	}
 	if *b != "" {
 		bb, err := os.ReadFile(*b)

@@ -14,7 +14,7 @@ import (
 // shape resolves one side of a geometry request: an inline GeoJSON geometry, a
 // geo_* reference to an earlier result, or an Overture division id plus a hint
 // point. It returns the geometry and where it came from.
-func (s *Service) shape(inline json.RawMessage, ref, divisionID string, lon, lat *float64) (geom.Geometry, string, error) {
+func (s *Service) shape(inline json.RawMessage, ref, kind, id string, lon, lat *float64) (geom.Geometry, string, error) {
 	switch {
 	case ref != "":
 		text, err := s.loadShape(ref)
@@ -23,16 +23,16 @@ func (s *Service) shape(inline json.RawMessage, ref, divisionID string, lon, lat
 		}
 		g, err := geom.ParseGeoJSON([]byte(text))
 		return g, "ref", err
-	case divisionID != "":
+	case id != "":
 		if lon == nil || lat == nil {
-			return geom.Geometry{}, "", fmt.Errorf("where: division_id needs division_lat and division_lon as a hint")
+			return geom.Geometry{}, "", fmt.Errorf("where: an id needs hint_lat and hint_lon (the point the search returned)")
 		}
-		text, err := s.DivisionPolygon(*lon, *lat, divisionID)
+		text, err := s.FeatureShape(kind, id, *lon, *lat)
 		if err != nil {
 			return geom.Geometry{}, "", err
 		}
 		g, err := geom.ParseGeoJSON([]byte(text))
-		return g, "division", err
+		return g, kind, err
 	case len(inline) > 0:
 		g, err := geom.ParseGeoJSON(inline)
 		return g, "geojson", err
@@ -44,7 +44,8 @@ func (s *Service) shape(inline json.RawMessage, ref, divisionID string, lon, lat
 // intersect, union, difference, simplify, plus measurements of any geometry.
 func (s *Service) GeometryOp(ctx context.Context, req api.GeometryRequest) (api.GeometryResult, error) {
 	op := strings.ToLower(strings.TrimSpace(req.Op))
-	a, source, err := s.shape(req.A, req.ARef, req.DivisionID, req.Lon, req.Lat)
+	kind, id := featureOf(req)
+	a, source, err := s.shape(req.A, req.ARef, kind, id, req.HintLon, req.HintLat)
 	if err != nil {
 		return api.GeometryResult{}, err
 	}
@@ -60,7 +61,7 @@ func (s *Service) GeometryOp(ctx context.Context, req api.GeometryRequest) (api.
 	case "simplify":
 		out, err = geom.Simplify(a, req.Meters)
 	case "intersect", "intersection", "clip", "union", "difference", "erase":
-		b, _, err2 := s.shape(req.B, req.BRef, "", nil, nil)
+		b, _, err2 := s.shape(req.B, req.BRef, "", "", nil, nil)
 		if err2 != nil {
 			return api.GeometryResult{}, err2
 		}
@@ -98,11 +99,28 @@ func (s *Service) GeometryOp(ctx context.Context, req api.GeometryRequest) (api.
 	return res, nil
 }
 
+// featureOf picks the id (and its kind) a geometry request names.
+func featureOf(req api.GeometryRequest) (kind, id string) {
+	switch {
+	case req.DivisionID != "":
+		return "division", req.DivisionID
+	case req.PlaceID != "":
+		return "place", req.PlaceID
+	case req.AddressID != "":
+		return "address", req.AddressID
+	}
+	return "", ""
+}
+
 // statsShape resolves the area a stats request counts inside: a polygon, a ref,
 // a division id, or a circle around a point.
 func (s *Service) statsShape(req api.StatsRequest) (geom.Geometry, error) {
-	if req.PolygonRef != "" || req.DivisionID != "" {
-		g, _, err := s.shape(req.Polygon, req.PolygonRef, req.DivisionID, lonOf(req.Point), latOf(req.Point))
+	if req.PolygonRef != "" || req.DivisionID != "" || req.PlaceID != "" {
+		kind, id := "division", req.DivisionID
+		if req.PlaceID != "" {
+			kind, id = "place", req.PlaceID
+		}
+		g, _, err := s.shape(req.Polygon, req.PolygonRef, kind, id, lonOf(req.Point), latOf(req.Point))
 		return g, err
 	}
 	return shapeOf(req.Point, req.RadiusM, req.Polygon)
@@ -170,6 +188,9 @@ func (s *Service) PolygonStats(ctx context.Context, req api.StatsRequest) (api.S
 	}
 
 	out := api.StatsResult{Release: res.Release, Count: res.Count, Truncated: res.Truncated}
+	if ref, err := s.saveShape(string(areaJSON)); err == nil {
+		out.Ref = ref
+	}
 	if res.Count >= limit {
 		out.Truncated = true
 		out.Note = fmt.Sprintf("count capped at %d features", limit)

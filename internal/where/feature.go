@@ -5,19 +5,123 @@ import (
 
 	"github.com/jscheier/where-am-i/internal/geo"
 	"github.com/jscheier/where-am-i/internal/geom"
+	"github.com/jscheier/where-am-i/internal/mvt"
+	"github.com/jscheier/where-am-i/internal/overture"
 	"github.com/jscheier/where-am-i/internal/pmtiles"
+	"github.com/parquet-go/parquet-go"
 )
 
-// Overture's own handle for a feature is its GERS id (the `id` column). Asking
-// for a feature by that id is not something the data can answer by itself: the
-// GeoParquet files and the PMTiles archives are indexed spatially, not by id, so
-// resolving an id needs a place to look. Two of them work here:
+// Overture's handle for a feature is its GERS id, but the data cannot be asked
+// for a feature by id: GeoParquet and PMTiles are indexed spatially, not by id.
+// What makes an id usable is a hint — a point inside or at the feature, which
+// every search result already carries. With the hint, each kind resolves:
 //
-//   - a division id plus a hint point, because the divisions archive holds every
-//     polygon that could contain that point, and those features carry their
-//     division_id;
-//   - a shape reference (geo_*), which is this service's own content-addressed
-//     handle for a geometry that has already been returned.
+//	division  the tiles that hold the division_id, stitched across tile clips
+//	place     the z14 places tile at the point, matched by id
+//	address   the addresses row group at the point, matched by id
+
+// FeatureShape resolves an Overture feature id to GeoJSON, using a hint point.
+func (s *Service) FeatureShape(kind, id string, lon, lat float64) (string, error) {
+	if id == "" {
+		return "", fmt.Errorf("where: an id is required")
+	}
+	switch kind {
+	case "", "division":
+		return s.DivisionPolygon(lon, lat, id)
+	case "place":
+		return s.placeShape(lon, lat, id)
+	case "address":
+		return s.addressShape(lon, lat, id)
+	}
+	return "", fmt.Errorf("where: unknown id kind %q (division, place or address)", kind)
+}
+
+// placeShape finds a place by id in the tile that holds the hint point.
+func (s *Service) placeShape(lon, lat float64, placeID string) (string, error) {
+	arch, err := s.archive("places")
+	if err != nil {
+		return "", err
+	}
+	if arch.maxZoom == 0 {
+		return "", fmt.Errorf("where: places archive has no zoom levels")
+	}
+	z := uint32(arch.maxZoom)
+	x, y := pmtiles.ZXYFor(lon, lat, z)
+	for _, d := range [][2]int32{{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}} {
+		tx, ty := int32(x)+d[0], int32(y)+d[1]
+		if tx < 0 || ty < 0 {
+			continue
+		}
+		raw, err := arch.tile(z, uint32(tx), uint32(ty))
+		if err != nil || raw == nil {
+			continue
+		}
+		layers, err := mvt.Unmarshal(raw)
+		if err != nil {
+			continue
+		}
+		ext := 4096.0
+		for _, layer := range layers {
+			if layer.Extent != 0 {
+				ext = float64(layer.Extent)
+			}
+			for _, f := range layer.Features {
+				id, _ := layer.Prop(f, "id")
+				if id != placeID || len(f.Points) == 0 {
+					continue
+				}
+				plon, plat := lift(f.Points[0], ext, z, uint32(tx), uint32(ty))
+				return fmt.Sprintf(`{"type":"Point","coordinates":[%g,%g]}`, plon, plat), nil
+			}
+		}
+	}
+	return "", fmt.Errorf("where: place %q not found near %.5f,%.5f", placeID, lat, lon)
+}
+
+// addressShape finds an address by id in the row group that holds the hint.
+func (s *Service) addressShape(lon, lat float64, addressID string) (string, error) {
+	rect := geo.Around(lon, lat, 25) // one address is small; the row group covers far more
+	items, err := s.Cat.Items("addresses", "address")
+	if err != nil {
+		return "", err
+	}
+	for _, it := range items {
+		if !it.BBox.Intersects(rect) {
+			continue
+		}
+		at, size, err := s.Fetch.Reader(it.URL)
+		if err != nil {
+			return "", err
+		}
+		d, err := overture.OpenDataset(at, size, it)
+		if err != nil {
+			return "", err
+		}
+		proj, err := d.Project("id", "geometry")
+		if err != nil {
+			return "", err
+		}
+		sel := d.Select(rect, s.maxRG())
+		for _, rgIdx := range sel {
+			var found string
+			err := overture.Scan(d.RowGroup(rgIdx), proj, func(v []parquet.Value) {
+				if found != "" || str(v[0]) != addressID {
+					return
+				}
+				if alon, alat, ok := geo.ParseWKBPoint(v[1].ByteArray()); ok {
+					found = fmt.Sprintf(`{"type":"Point","coordinates":[%g,%g]}`, alon, alat)
+				}
+			})
+			if err != nil {
+				return "", err
+			}
+			if found != "" {
+				return found, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("where: address %q not found near %.5f,%.5f", addressID, lat, lon)
+}
 
 // DivisionPolygon returns the area geometry of a division, using a hint point
 // to find the tiles that hold it.
@@ -117,7 +221,7 @@ func polysToGeoJSON(polys geo.Multi) string {
 			}
 			out += fmt.Sprintf("[%g,%g]", p.X, p.Y)
 		}
-		if len(pts) > 0 {
+		if len(pts) > 1 {
 			first, last := pts[0], pts[len(pts)-1]
 			if first != last {
 				out += fmt.Sprintf(",[%g,%g]", first.X, first.Y)
