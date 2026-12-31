@@ -49,6 +49,8 @@ type GeocodeHit struct {
 	Score      float64           `json:"score"`
 	Scope      string            `json:"scope"` // "region" (address index) or "admin" (division names)
 	GERS       string            `json:"gers_id,omitempty"`
+	// Handle is the reference to pass back: ove:<kind>:<id>;<geohash>.
+	Handle string `json:"handle,omitempty"`
 }
 
 // GeocodeResult is the ranked answer.
@@ -79,8 +81,10 @@ type Division struct {
 	Name    string `json:"name"`
 	// NameLang is the tag that produced Name, empty when only the primary name
 	// was available in the requested languages.
-	NameLang   string  `json:"name_lang,omitempty"`
-	DivisionID string  `json:"division_id"`
+	NameLang   string `json:"name_lang,omitempty"`
+	DivisionID string `json:"division_id"`
+	// Handle is the reference to pass back, hint included.
+	Handle     string  `json:"handle,omitempty"`
 	AdminLevel int     `json:"admin_level,omitempty"`
 	DistanceM  float64 `json:"distance_m"`
 	Contains   bool    `json:"contains"` // false means "near", not "in"
@@ -137,6 +141,8 @@ type POIHit struct {
 	Confidence      float64  `json:"confidence,omitempty"`
 	OperatingStatus string   `json:"operating_status,omitempty"`
 	GERS            string   `json:"gers_id"`
+	// Handle is the reference to pass back, hint included.
+	Handle string `json:"handle,omitempty"`
 }
 
 // POIResult is the ranked answer.
@@ -158,11 +164,14 @@ type GeometryRequest struct {
 	DivisionID string          `json:"division_id,omitempty" jsonschema:"Overture division id from where_am_i"`
 	PlaceID    string          `json:"place_id,omitempty" jsonschema:"GERS place id from poi_search"`
 	AddressID  string          `json:"address_id,omitempty" jsonschema:"address id from reverse_geocode"`
-	B          json.RawMessage `json:"b,omitempty" jsonschema:"second geometry, for intersect/union/difference"`
-	BRef       string          `json:"b_ref,omitempty" jsonschema:"reference to a second geometry returned earlier"`
-	Meters     float64         `json:"meters,omitempty" jsonschema:"buffer distance or simplify tolerance, in meters"`
+	// Handle is a whole reference from any result, hint included:
+	// ove:<kind>:<id>;<geohash> (or ov:<kind>:<id> with no hint).
+	Handle string          `json:"handle,omitempty" jsonschema:"a handle from any result, e.g. ove:place:<id>;9q8xh2j"`
+	B      json.RawMessage `json:"b,omitempty" jsonschema:"second geometry, for intersect/union/difference"`
+	BRef   string          `json:"b_ref,omitempty" jsonschema:"reference to a second geometry returned earlier"`
+	Meters float64         `json:"meters,omitempty" jsonschema:"buffer distance or simplify tolerance, in meters"`
 	// ToleranceM is how far the buffer polygon may cut inside the true circle.
-	// Zero uses 1% of the buffer distance, which keeps segment counts scale-free.
+	// Zero uses 0.5% of the buffer distance, which keeps segment counts scale-free.
 	ToleranceM float64  `json:"tolerance_m,omitempty" jsonschema:"max deviation from a true circle, in meters; default 0.5% of the buffer distance"`
 	HintLat    *float64 `json:"hint_lat,omitempty" jsonschema:"the feature's latitude; required with any id"`
 	HintLon    *float64 `json:"hint_lon,omitempty" jsonschema:"the feature's longitude; required with any id"`

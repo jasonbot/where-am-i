@@ -45,7 +45,20 @@ func (s *Service) shape(inline json.RawMessage, ref, kind, id string, lon, lat *
 func (s *Service) GeometryOp(ctx context.Context, req api.GeometryRequest) (api.GeometryResult, error) {
 	op := strings.ToLower(strings.TrimSpace(req.Op))
 	kind, id := featureOf(req)
-	a, source, err := s.shape(req.A, req.ARef, kind, id, req.HintLon, req.HintLat)
+	var hintLon, hintLat *float64
+	hintLon, hintLat = req.HintLon, req.HintLat
+	if req.Handle != "" {
+		ph, err := ParseHandle(req.Handle)
+		if err != nil {
+			return api.GeometryResult{}, err
+		}
+		kind, id = ph.Kind, ph.ID
+		if ph.HasHint {
+			lon, lat := ph.Lon, ph.Lat
+			hintLon, hintLat = &lon, &lat
+		}
+	}
+	a, source, err := s.shape(req.A, req.ARef, kind, id, hintLon, hintLat)
 	if err != nil {
 		return api.GeometryResult{}, err
 	}

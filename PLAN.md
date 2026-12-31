@@ -338,7 +338,13 @@ clipped, so a single tile under-reported San Leandro as 8 km² against a real
 given the hint point every result carries: `division_id` to a stitched polygon,
 place `gers_id` to its point from the z14 tile, address `gers_id` to its point
 from the address row group. Without a hint there is nothing to look in —
-Overture indexes spatially, so an id alone is a scan over 99 M places.
+Overture is indexed spatially, so an id alone is a scan over 99 M places.
+
+Results carry a handle that packs the hint in: `ove:<kind>:<id>;<geohash>`
+(extended, self-locating) or `ov:<kind>:<id>` (plain, needs the caller's hint).
+The hint is a 7-character geohash (~150 m) because it only has to choose a tile;
+the kind stays explicit because inferring it costs a 5 MB place tile instead of a
+140 KB division tile.
 
 ## 5d. Buffer segment count follows the tolerance
 

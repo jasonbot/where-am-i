@@ -195,6 +195,7 @@ func assemble(pts, contained []div, near float64, langs []string) api.WhoAmIResu
 		}
 		chain = append(chain, api.Division{
 			Subtype: d.subtype, Name: name, NameLang: nameLang, DivisionID: d.id,
+			Handle:     Handle("division", d.id, d.lon, d.lat),
 			AdminLevel: rankOf(d.subtype), DistanceM: round1(dist), Contains: d.in,
 		})
 	}

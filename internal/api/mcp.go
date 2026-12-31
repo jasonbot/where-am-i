@@ -55,6 +55,7 @@ type GeometryInput struct {
 	// Any one of these ids can stand in for "a", with the hint point.
 	DivisionID string   `json:"division_id,omitempty" jsonschema:"Overture division id from where_am_i"`
 	PlaceID    string   `json:"place_id,omitempty" jsonschema:"GERS place id from poi_search"`
+	Handle     string   `json:"handle,omitempty" jsonschema:"a handle from any result, e.g. ove:place:<id>;9q8xh2j — carries its own hint"`
 	AddressID  string   `json:"address_id,omitempty" jsonschema:"address id from reverse_geocode"`
 	HintLat    *float64 `json:"hint_lat,omitempty" jsonschema:"the feature's latitude; required with any id"`
 	HintLon    *float64 `json:"hint_lon,omitempty" jsonschema:"the feature's longitude; required with any id"`
@@ -162,7 +163,7 @@ func MCPServer(svc Service) *mcp.Server {
 		Description: "Run planar geometry on GeoJSON: buffer a shape by metres, intersect/union/difference two shapes, simplify, or just measure area and perimeter. Use it for 'how big is this', 'clip this to that', 'what is within 500 m of here'.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in GeometryInput) (*mcp.CallToolResult, GeometryResult, error) {
 		req := GeometryRequest{Op: in.Op, ARef: in.ARef, BRef: in.BRef, Meters: in.Meters, ToleranceM: in.ToleranceM,
-			DivisionID: in.DivisionID, PlaceID: in.PlaceID, AddressID: in.AddressID}
+			DivisionID: in.DivisionID, PlaceID: in.PlaceID, AddressID: in.AddressID, Handle: in.Handle}
 		req.HintLat, req.HintLon = in.HintLat, in.HintLon
 		if in.A != "" {
 			req.A = []byte(in.A)

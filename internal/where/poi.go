@@ -151,15 +151,18 @@ func (s *Service) POI(ctx context.Context, req api.POIRequest) (api.POIResult, e
 				if req.MinConfidence > 0 && conf < req.MinConfidence {
 					return
 				}
+				name := str(v[idx["names.primary"]])
+				gers := str(v[idx["id"]])
 				hit := api.POIHit{
-					Name:            str(v[idx["names.primary"]]),
+					Handle:          Handle("place", gers, lon, lat),
+					Name:            name,
 					PrimaryCategory: primary,
 					Categories:      append([]string{basic}, hierarchy...),
 					Point:           api.Point{Lon: lon, Lat: lat},
 					DistanceM:       round1(dist),
 					Confidence:      conf,
 					OperatingStatus: status,
-					GERS:            str(v[idx["id"]]),
+					GERS:            gers,
 				}
 				hit.Website = firstRep(reps, widx)
 				hit.Phone = firstRep(reps, pidx)

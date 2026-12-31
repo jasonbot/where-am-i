@@ -81,6 +81,7 @@ func (s *Service) Reverse(ctx context.Context, req api.ReverseRequest) (api.Reve
 		a := addrs[0]
 		res.NearestM = round1(a.distance)
 		res.Address = &api.GeocodeHit{
+			Handle:  Handle("address", a.id, a.lon, a.lat),
 			Label:   a.Label(),
 			Address: a.Label(),
 			Point:   api.Point{Lon: a.lon, Lat: a.lat},

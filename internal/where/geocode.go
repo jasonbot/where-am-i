@@ -44,7 +44,8 @@ func (s *Service) Geocode(ctx context.Context, req api.GeocodeRequest) (api.Geoc
 				label += ", " + country
 			}
 			res.Hits = append(res.Hits, api.GeocodeHit{
-				Label: label, Point: api.Point{Lon: e.lon, Lat: e.lat},
+				Handle: Handle("division", idx.ID(e), e.lon, e.lat),
+				Label:  label, Point: api.Point{Lon: e.lon, Lat: e.lat},
 				Score: scoreName(q, idx.Norm(e)), Scope: "admin", GERS: idx.ID(e),
 				Components: map[string]string{"subtype": idx.Subtype(e), "country": country, "name_lang": nameLang},
 			})
@@ -75,7 +76,8 @@ func (s *Service) Geocode(ctx context.Context, req api.GeocodeRequest) (api.Geoc
 			// Break ties in favour of what is nearer the focus.
 			score -= a.distance / 400000
 			res.Hits = append(res.Hits, api.GeocodeHit{
-				Label: a.Label(), Address: a.Label(),
+				Handle: Handle("address", a.id, a.lon, a.lat),
+				Label:  a.Label(), Address: a.Label(),
 				Point: api.Point{Lon: a.lon, Lat: a.lat},
 				Score: score, Scope: "region", GERS: a.id,
 				Components: map[string]string{

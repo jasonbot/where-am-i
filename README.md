@@ -425,6 +425,28 @@ buffer: 49562829 m2 (49.5628 km2)  30381 m  source ref  ref geo_b190be54664e
   | `gers_id` (address) | `reverse_geocode` | point | the address row group at the hint |
   | `ref` (`geo_…`) | any geometry result | geometry | the shape store |
 
+  Every result also carries a **handle** that packs the id and the hint into one
+  string, so it can be passed on its own:
+
+  ```
+  ove:<kind>:<id>;<geohash>     extended: locates itself, no other arguments
+  ov:<kind>:<id>                plain: needs hint_lat/hint_lon from the caller
+  ```
+
+  ```sh
+  $ ./whereami poi -lat 37.738478 -lon -122.144079 -radius 300 -name koolfi -json | jq -r '.items[0].handle'
+  ove:place:9fe29ef4-d2ab-4fc8-acfd-c49a3e9828e6;9q9nsw1
+
+  $ ./whereami analyze -op buffer -handle 'ove:place:9fe29ef4-…;9q9nsw1' -meters 150
+  buffer: 70233 m2  941 m  33 vertices  source place  ref geo_aed1513ef502
+  ```
+
+  The hint is a 7-character geohash (~150 m), not a coordinate: it only has to
+  put the resolver in the right tile, so it stays short and does not claim more
+  precision than it has. The kind stays in the string because it decides which
+  archive is opened — inferring it would mean fetching a 5 MB places tile to
+  discover that a division id lives in a 140 KB one.
+
   ```jsonc
   {"op":"buffer","place_id":"9fe29ef4-…","hint_lat":37.738478,"hint_lon":-122.144079,"meters":150}
   → {"source":"place","area_m2":70572,"ref":"geo_b8d986cdc312"}
