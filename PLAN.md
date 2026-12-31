@@ -298,6 +298,12 @@ Dependencies (all pure Go, no CGO):
   and every string copied). Only a query that falls back to the whole-index
   substring or localized-name scan pulls the blob through the page cache, and
   that shows up as ~446 MB of *file-backed, reclaimable* pages rather than heap.
+- **Trigram index** — the fallback lookups (substring, localized names, spelling
+  correction) used to scan all 3.58 M records and pull ~450 MB through the page
+  cache. A trigram table (+55 MB) turns them into candidate generation:
+  intersect the two rarest posting lists, verify the survivors; fuzzy search uses
+  the pigeonhole split of the query into disjoint pieces. Measured peaks: 21 MB
+  exact, 21 MB substring, 64 MB Malayalam, 144 MB fuzzy — all 8–13 ms.
 - **Localized names in the index** — `index -languages en,ml,zh-Hans,es` stores
   those tags per division (bounded by construction: 433 MB against 356 MB for
   English alone), `geocode -lang ml` labels the hit കൂത്തുപറമ്പ്, and a Malayalam

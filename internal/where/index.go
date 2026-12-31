@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/jscheier/where-am-i/internal/geo"
@@ -28,7 +29,7 @@ import (
 // 3.58 M entries and building a slice of structs. Lookups binary-search the
 // table and only touch the pages they need.
 
-var indexMagic = []byte("WAYIDX3\n")
+var indexMagic = []byte("WAYIDX4\n")
 
 // recSize is the on-disk size of one record: 4 uint32 offsets and 2 float64s.
 const recSize = 32
@@ -57,10 +58,12 @@ type rec struct {
 
 // NameIndex is a mapped division name index.
 type NameIndex struct {
-	blob    []byte
-	recsOff int
-	count   int
-	release string
+	blob     []byte
+	recsOff  int
+	count    int
+	release  string
+	triBase  int // start of the trigram section (count + table + postings)
+	triCount int // number of distinct trigrams
 }
 
 // IndexPath is where a release's index lives.
@@ -258,7 +261,7 @@ func writeIndex(path, release string, entries []indexEntry) error {
 	})
 
 	// The string blob starts after the records, so offsets depend on the count.
-	headerLen := len(indexMagic) + 4 + 4 + 4 + 4 + 4 + len(release)
+	headerLen := len(indexMagic) + 6*4 + len(release)
 	recsOff := (headerLen + 7) &^ 7
 	blobOff := recsOff + len(entries)*recSize
 
@@ -289,11 +292,18 @@ func writeIndex(path, release string, entries []indexEntry) error {
 		encodeRec(recs[i*recSize:], r)
 	}
 
+	// Trigram table for the fallback lookups.
+	keys, postings := buildTrigrams(entries)
+	tris := writeTrigrams(keys, postings)
+	triOff := blobOff + blob.Len()
+
 	var buf bytes.Buffer
 	buf.Write(indexMagic)
 	putU32(&buf, uint32(len(entries)))
 	putU32(&buf, uint32(recsOff))
 	putU32(&buf, uint32(blobOff))
+	putU32(&buf, uint32(triOff))
+	putU32(&buf, uint32(len(keys)))
 	putU32(&buf, uint32(len(release)))
 	buf.WriteString(release)
 	for buf.Len() < recsOff {
@@ -301,6 +311,7 @@ func writeIndex(path, release string, entries []indexEntry) error {
 	}
 	buf.Write(recs)
 	buf.Write(blob.Bytes())
+	buf.Write(tris)
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -342,23 +353,27 @@ func LoadNameIndex(path string) (*NameIndex, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(blob) < len(indexMagic)+20 || !bytes.Equal(blob[:len(indexMagic)], indexMagic) {
+	if len(blob) < len(indexMagic)+24 || !bytes.Equal(blob[:len(indexMagic)], indexMagic) {
 		return nil, fmt.Errorf("where: %s is not a name index", path)
 	}
 	off := len(indexMagic)
 	count := int(binary.LittleEndian.Uint32(blob[off:]))
 	recsOff := int(binary.LittleEndian.Uint32(blob[off+4:]))
-	_ = binary.LittleEndian.Uint32(blob[off+8:]) // blobOff, implied by the offsets
-	relLen := int(binary.LittleEndian.Uint32(blob[off+12:]))
-	relOff := off + 16
-	if recsOff < 0 || recsOff+count*recSize > len(blob) || relOff+relLen > len(blob) {
+	triOff := int(binary.LittleEndian.Uint32(blob[off+12:]))
+	triCount := int(binary.LittleEndian.Uint32(blob[off+16:]))
+	relLen := int(binary.LittleEndian.Uint32(blob[off+20:]))
+	relOff := off + 24
+	if recsOff < 0 || recsOff+count*recSize > len(blob) || relOff+relLen > len(blob) ||
+		triOff < 0 || triOff+4+triCount*triEntry > len(blob) {
 		return nil, fmt.Errorf("where: %s is truncated or corrupt", path)
 	}
 	return &NameIndex{
-		blob:    blob,
-		recsOff: recsOff,
-		count:   count,
-		release: sliceStr(blob[relOff : relOff+relLen]),
+		blob:     blob,
+		recsOff:  recsOff,
+		count:    count,
+		release:  sliceStr(blob[relOff : relOff+relLen]),
+		triBase:  triOff,
+		triCount: triCount,
 	}, nil
 }
 
@@ -474,6 +489,8 @@ func (n *NameIndex) Len() int { return n.count }
 // exact, then prefix, then substring, then the stored localized names, and
 // finally a one-or-two-character spelling correction.
 func (n *NameIndex) Lookup(query string, limit int) []rec {
+	dbg := os.Getenv("WHEREAMI_IDXDEBUG") != ""
+	t0 := time.Now()
 	q := normalizeName(query)
 	if q == "" {
 		return nil
@@ -499,16 +516,26 @@ func (n *NameIndex) Lookup(query string, limit int) []rec {
 		}
 	}
 	out := append(exact, prefix...)
+	if dbg {
+		fmt.Fprintf(os.Stderr, "idx: exact+prefix %d hits in %v\n", len(out), time.Since(t0))
+	}
 	if len(out) >= limit {
 		return n.dedupe(out, limit)
 	}
+	tc := time.Now()
+	cands := n.candidates(q)
+	if dbg {
+		fmt.Fprintf(os.Stderr, "idx: candidates %d in %v\n", len(cands), time.Since(tc))
+	}
 
-	for i := 0; i < n.count; i++ {
-		if len(out)+len(contains) >= limit*2 {
+	// Substring and localized names come out of the trigram table, so neither
+	// has to read the whole blob.
+	for _, id := range cands {
+		if len(contains) >= limit*2 {
 			break
 		}
-		r := n.at(i)
-		if strings.Contains(n.Norm(r), q) {
+		r := n.at(int(id))
+		if n.matchesSubstring(r, q) {
 			contains = append(contains, r)
 		}
 	}
@@ -517,29 +544,13 @@ func (n *NameIndex) Lookup(query string, limit int) []rec {
 		return n.dedupe(out, limit)
 	}
 
-	// Nothing in the primary names: try the localized ones, so a Malayalam or
-	// Chinese query finds the place it names.
-	if len(out) == 0 {
-		for i := 0; i < n.count; i++ {
-			r := n.at(i)
-			if r.loc == 0 {
-				continue
-			}
-			for _, v := range n.LocalizedAll(r) {
-				if strings.Contains(normalizeName(v), q) {
-					out = append(out, r)
-					break
-				}
-			}
-			if len(out) >= limit {
-				break
-			}
-		}
-	}
-
 	// Still nothing: allow a small spelling correction, but only for one word.
 	if len(out) == 0 && !strings.Contains(q, " ") {
+		tf := time.Now()
 		out = append(out, n.nearMisses(q, limit)...)
+		if dbg {
+			fmt.Fprintf(os.Stderr, "idx: nearMisses %d hits in %v\n", len(out), time.Since(tf))
+		}
 	}
 	return n.dedupe(out, limit)
 }
@@ -562,7 +573,21 @@ func (n *NameIndex) dedupe(in []rec, limit int) []rec {
 	return out
 }
 
-// nearMisses finds names within a small edit distance of the query.
+// matchesSubstring reports whether any of a record's names contain q.
+func (n *NameIndex) matchesSubstring(r rec, q string) bool {
+	if strings.Contains(n.Norm(r), q) {
+		return true
+	}
+	for _, v := range n.LocalizedAll(r) {
+		if strings.Contains(normalizeName(v), q) {
+			return true
+		}
+	}
+	return false
+}
+
+// nearMisses finds names within a small edit distance of the query, starting
+// from the trigram table instead of every record.
 func (n *NameIndex) nearMisses(q string, want int) []rec {
 	if len(q) < 4 || want <= 0 {
 		return nil
@@ -576,16 +601,52 @@ func (n *NameIndex) nearMisses(q string, want int) []rec {
 		d int
 	}
 	var hits []scored
-	for i := 0; i < n.count; i++ {
-		r := n.at(i)
-		norm := n.Norm(r)
-		if len(norm) < len(q)-maxDist || len(norm) > len(q)+maxDist {
+	// Pigeonhole: a name within maxDist edits of the query must contain one of
+	// maxDist+1 disjoint pieces of the query verbatim, so each piece's trigram
+	// candidates are a superset of the real matches. This keeps a single-word
+	// misspelling from walking every trigram of a common fragment.
+	// Verifying a candidate costs a page from the record table and a page from
+	// the string blob, so the work is capped and the most selective pieces are
+	// tried first: "kuth" before "amba".
+	const maxCandidates = 4000
+	type pieceCands struct {
+		piece string
+		ids   []uint32
+	}
+	var pieces []pieceCands
+	for _, piece := range splitPieces(q, maxDist+1) {
+		if len(piece) < 3 {
 			continue
 		}
-		if d, ok := editDistance(q, norm, maxDist); ok {
-			hits = append(hits, scored{r: r, d: d})
-			if len(hits) >= want*8 {
+		pieces = append(pieces, pieceCands{piece: piece, ids: n.candidates(piece)})
+	}
+	sort.Slice(pieces, func(i, j int) bool { return len(pieces[i].ids) < len(pieces[j].ids) })
+	seen := map[uint32]bool{}
+	budget := maxCandidates
+	for _, pc := range pieces {
+		if budget <= 0 {
+			break
+		}
+		piece := pc.piece
+		if os.Getenv("WHEREAMI_IDXDEBUG") != "" {
+			fmt.Fprintf(os.Stderr, "  fuzzy piece %q: %d candidates\n", piece, len(pc.ids))
+		}
+		for _, id := range pc.ids {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			budget--
+			if budget <= 0 {
 				break
+			}
+			r := n.at(int(id))
+			norm := n.Norm(r)
+			if len(norm) < len(q)-maxDist || len(norm) > len(q)+maxDist {
+				continue
+			}
+			if d, ok := editDistance(q, norm, maxDist); ok {
+				hits = append(hits, scored{r: r, d: d})
 			}
 		}
 	}
@@ -601,6 +662,25 @@ func (n *NameIndex) nearMisses(q string, want int) []rec {
 			break
 		}
 		out = append(out, h.r)
+	}
+	return out
+}
+
+// splitPieces cuts s into n roughly equal pieces.
+func splitPieces(s string, n int) []string {
+	if n < 1 || len(s) == 0 {
+		return nil
+	}
+	size := len(s) / n
+	if size == 0 {
+		size = 1
+	}
+	var out []string
+	for i := 0; i < len(s) && len(out) < n-1; i += size {
+		out = append(out, s[i:minInt(i+size, len(s))])
+	}
+	if rest := len(s) - (n-1)*size; rest > 0 && len(out) < n {
+		out = append(out, s[len(s)-rest:])
 	}
 	return out
 }

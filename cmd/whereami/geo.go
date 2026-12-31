@@ -6,6 +6,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime"
+	"strings"
 	"time"
 
 	"github.com/jscheier/where-am-i/internal/api"
@@ -123,6 +125,18 @@ func runGeocode(args []string) error {
 	}
 	st := addStats(f.Stats(), af.Stats())
 	fmt.Printf("  release %s  %d GET %5.2f MB %6.0f ms\n", res.Release, st.Gets, float64(st.Bytes)/1e6, ms(elapsed))
+	if *debug {
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		status, _ := os.ReadFile("/proc/self/status")
+		for _, line := range strings.Split(string(status), "\n") {
+			if strings.HasPrefix(line, "VmHWM") || strings.HasPrefix(line, "VmRSS") || strings.HasPrefix(line, "RssFile") || strings.HasPrefix(line, "RssAnon") {
+				fmt.Fprintf(os.Stderr, "  · %s\n", line)
+			}
+		}
+		fmt.Fprintf(os.Stderr, "  · heap alloc %.0f MB, total alloc %.0f MB, sys %.0f MB\n",
+			float64(ms.HeapAlloc)/1e6, float64(ms.TotalAlloc)/1e6, float64(ms.Sys)/1e6)
+	}
 	return nil
 }
 

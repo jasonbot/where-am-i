@@ -253,8 +253,37 @@ $ ./whereami geocode -q "കൂത്തുപറമ്പ്"                  
 
 Translations are bounded by construction: the index stores names only for the
 tags you ask for, so `-languages en,ml,zh-Hans,es` costs 433 MB against 356 MB
-for English alone. A query in Malayalam that matches no primary name falls back
-to scanning the stored localized names.
+for English alone. A Malayalam query finds the place through the trigram index
+below, not a scan.
+
+### The index is built for lookups, not for reading
+
+`divisions-<release>.idx` is a header, a fixed-size record table (32 bytes per
+record), the string blob, and a trigram table. Loading it is slicing a mapping,
+so what a query costs depends only on what it touches:
+
+| query | path | peak RSS | time |
+|---|---|---|---|
+| `Kerala` | exact/prefix | 21 MB | 8 ms |
+| `leandro` | substring, trigram → 1 candidate | 21 MB | 10 ms |
+| `കൂത്തുപറമ്പ്` | localized name, trigram | 64 MB | 12 ms |
+| `Kuthuparamba` | spelling correction, trigram pieces | 144 MB | 13 ms |
+
+Before the trigram table, the last three read all 3.58 M records and pulled
+~450 MB of the file through the page cache; before the fixed-size table,
+loading it at all cost 1.04 GB. The remaining peaks are file-backed pages the
+kernel can reclaim, not heap: Go's heap stays at 3 MB.
+
+The trigram table costs 55 MB (488 MB total against 433 MB without it) and is
+what makes three lookups indexable:
+
+- **substring**: intersect the two rarest trigram posting lists of the query,
+  then verify the survivors;
+- **localized names**: the same table covers the normalized translations, so a
+  Malayalam query is a lookup, not a scan;
+- **spelling correction**: pigeonhole — a name within 2 edits of the query must
+  contain one of three disjoint pieces verbatim, so each piece's candidates are
+  a superset, capped at 4 000 verifications, rarest piece first.
 
 ## Reverse geocode
 

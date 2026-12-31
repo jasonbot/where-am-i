@@ -29,5 +29,9 @@ func mapFile(path string) ([]byte, error) {
 		// filesystem that cannot be mapped.
 		return os.ReadFile(path)
 	}
+	// Reads jump around the file (binary search, posting lists, string blob), so
+	// sequential readahead is actively harmful: it pulls hundreds of megabytes
+	// of pages into RSS for a handful of records.
+	_ = syscall.Madvise(b, syscall.MADV_RANDOM)
 	return b, nil
 }
