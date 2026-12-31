@@ -47,6 +47,8 @@ func main() {
 		err = runWarm(os.Args[2:])
 	case "prune":
 		err = runPrune(os.Args[2:])
+	case "isochrone":
+		err = runIsochrone(os.Args[2:])
 	case "route":
 		err = runRoute(os.Args[2:])
 	case "scan":
@@ -86,6 +88,7 @@ commands:
   stats    count places inside an area, by category, with density
   scan     batch sweep of a region for places by name, resumable per row group
   route    walk, bike or drive between two points over Overture's network
+  isochrone  everything reachable from a point within a time budget
   reverse  nearest addresses plus the admin chain for a fix
   geocode  resolve a place name or address
   index    build the division name index (one pass over the divisions theme)

@@ -188,6 +188,12 @@ type GeometryResult struct {
 	// Ref identifies this geometry, so the next call can pass it instead of
 	// sending the GeoJSON again.
 	Ref string `json:"ref,omitempty"`
+	// Geodesic marks a geodesic buffer, whose vertices are true geodesic
+	// destinations rather than a locally projected shape.
+	Geodesic bool `json:"geodesic,omitempty"`
+	// AreaOnSphereM2 is the spherical area of a geodesic result, which is the
+	// right measure for it; AreaM2 stays the planar one.
+	AreaOnSphereM2 float64 `json:"area_on_sphere_m2,omitempty"`
 	// Source says where A came from: geojson, ref, division, place or address.
 	Source string `json:"source,omitempty"`
 	// Vertices is the number of coordinates in the result, and ToleranceM the

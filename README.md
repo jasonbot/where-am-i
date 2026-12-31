@@ -361,22 +361,45 @@ want fewer vertices: `tolerance_m` at or above the radius is a 4-point square.
 The segment count is capped at 64 per quadrant (256 points); past that the
 polygon is finer than the data behind it.
 
-Operations that work today: **buffer** (metres), **clip/intersect**, **union**,
-**difference**, **simplify**, **area**, **perimeter/length**, **envelope**,
-**centroid**, **point-in-polygon** (POI polygon search, whoami containment),
-**select-in-polygon with a category histogram and density** (`stats`), and
-**spatial join** in the weak sense — POI features carry the division chain from
-`whoami`, so an agent can group places by neighbourhood.
+Operations that work today: **buffer** (metres, planar or geodesic), **clip/intersect**,
+**union**, **difference**, **simplify**, **area**, **perimeter/length**,
+**envelope**, **centroid**, **point-in-polygon** (POI polygon search, whoami
+containment), **select-in-polygon with a category histogram and density**
+(`stats`), **isochrones** (`isochrone`), and **routing** (`route`, below).
 
 What it is not:
-- **Planar, locally projected.** Buffers and areas are computed on an
-  equirectangular plane about the geometry's centre: correct to <1% at the scale
-  of a neighbourhood or a city, wrong for a buffer spanning a continent. There is
-  no geodesic buffer.
-- **No topology repair.** A self-intersecting input polygon makes the overlay
-  operations return an error rather than silently fixing it.
-- **No line-of-sight, routing, isochrones or heatmaps.** Those need more than a
-  geometry engine.
+
+- **Planar by default.** Buffers, areas and lengths are computed on an
+  equirectangular plane about the geometry's centre: within 1% at the scale of a
+  neighbourhood or a city, wrong for a continent. `-op buffer_geodesic` draws a
+  true geodesic circle around a point (Vincenty direct, so the vertices are exact
+  ellipsoidal destinations) and reports the area on the sphere alongside the
+  planar one. Buffering a *shape* on the ellipsoid is still not implemented.
+
+  ```sh
+  $ whereami analyze -op buffer_geodesic -lat 65 -lon 0 -buffer 5000
+  buffer_geodesic: 77526870 m2 (77.5269 km2)  31263 m  33 vertices  [on the sphere: 77526864 m2]
+  ```
+
+  At 65° north that ring is a circle on the ground, not a stretched one. Its area
+  is the inscribed polygon's, which is the honest number: a 32-gon misses πr² by
+  0.65%, and the sphere-versus-ellipsoid difference adds about that again, so a
+  5 km buffer reads 77.5 km² against a true 78.5. Raise `-tolerance` precision
+  (or lower it) to trade vertices for that gap.
+- **No topology repair.** A self-intersecting ring is rejected when parsed
+  (`polygon ring not simple`) rather than repaired, so `buffer`/`intersect` on
+  invalid input fails loudly instead of returning nonsense. There is no
+  `MakeValid`.
+- **Isochrones are hulls.** `isochrone` loads the area a time budget could reach,
+  runs Dijkstra to the cutoff and draws the convex hull of the reachable
+  junctions: correct about what is reachable, but it fills in concavities — across
+  a river with one bridge, the hull includes the water. A contoured polygon is
+  future work.
+- **Routing has no turn restrictions, elevation or transit.** `prohibited_transitions`
+  is in the data and not in the router, there is no DEM, there are no GTFS
+  schedules, and the cost model is free-flow (no signals, no traffic). What the
+  router does have: walk/bike/drive, on-demand network loading, and pluggable
+  JavaScript costs (`-weight`).
 - **Not streaming.** A polygon search reads the row groups that intersect the
   bounding box, then filters; a continental polygon is many row groups.
 

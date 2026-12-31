@@ -1,0 +1,120 @@
+package where
+
+import (
+	"fmt"
+	"math"
+
+	"github.com/jscheier/where-am-i/internal/geom"
+)
+
+// Isochrones: everything reachable from a point within a time budget. The router
+// already builds the network on demand, so this reuses it — load the area the
+// budget could possibly cover, run Dijkstra with a cutoff, and draw the hull of
+// what was reached.
+
+// Isochrone is the reachable area.
+type Isochrone struct {
+	Mode    Mode        `json:"mode"`
+	Seconds float64     `json:"seconds"`
+	Nodes   int         `json:"nodes"`
+	State   RouterStats `json:"stats"`
+	AreaM2  float64     `json:"area_m2"`
+	GeoJSON string      `json:"geojson,omitempty"`
+	// Hull is what the polygon is: a convex hull of reachable junctions. It
+	// overestimates wherever the network is concave — across a river with one
+	// bridge, the hull fills the river.
+	Hull bool `json:"hull"`
+}
+
+// Reachable runs Dijkstra from a node and returns the nodes reachable within
+// maxSecs, with the time to each.
+func (g *Graph) Reachable(from int, maxSecs float64) ([]int, []float64) {
+	n := len(g.Nodes)
+	dist := make([]float64, n)
+	done := make([]bool, n)
+	for i := range dist {
+		dist[i] = math.Inf(1)
+	}
+	dist[from] = 0
+	open := &nodeHeap{{node: from, f: 0}}
+	var reached []int
+	for open.Len() > 0 {
+		cur := heapPop(open)
+		if done[cur.node] {
+			continue
+		}
+		done[cur.node] = true
+		if dist[cur.node] > maxSecs {
+			break
+		}
+		reached = append(reached, cur.node)
+		for _, e := range g.adj[cur.node] {
+			if done[e.to] {
+				continue
+			}
+			if t := dist[cur.node] + e.secs; t < dist[e.to] && t <= maxSecs {
+				dist[e.to] = t
+				heapPush(open, heapItem{node: e.to, f: t})
+			}
+		}
+	}
+	out := make([]float64, len(reached))
+	for i, node := range reached {
+		out[i] = dist[node]
+	}
+	return reached, out
+}
+
+// Isochrone loads the network a time budget could reach and returns the hull of
+// the reachable junctions.
+func (s *Service) Isochrone(lon, lat, seconds float64, mode Mode, partsDir string, workers int) (Isochrone, error) {
+	if seconds <= 0 {
+		return Isochrone{}, fmt.Errorf("where: isochrone needs a positive time budget")
+	}
+	// How far the budget could possibly reach, at the mode's fastest speed.
+	speed := 1.4
+	switch mode {
+	case ModeBike:
+		speed = 4.5
+	case ModeDrive:
+		speed = 100 / 3.6
+	}
+	reach := seconds * speed
+	radiusDeg := reach/111320*1.15 + 0.002
+	r := s.NewRouter(RouterOptions{Mode: mode, PartsDir: partsDir, Workers: workers, LoadRadius: radiusDeg})
+	if _, err := r.Load(boxAround(lon, lat, radiusDeg)); err != nil {
+		return Isochrone{}, err
+	}
+	nodes, _ := r.g.NearestUsable(lon, lat, 1, 20)
+	if len(nodes) == 0 {
+		return Isochrone{}, fmt.Errorf("where: no %s network near that point", mode)
+	}
+	reached, _ := r.g.Reachable(nodes[0], seconds)
+	if len(reached) < 3 {
+		return Isochrone{}, fmt.Errorf("where: fewer than three junctions reachable in %.0f s", seconds)
+	}
+
+	// A MultiPoint of the reachable junctions, then its convex hull.
+	var mp []byte
+	mp = append(mp, `{"type":"MultiPoint","coordinates":[`...)
+	for i, n := range reached {
+		if i > 0 {
+			mp = append(mp, ',')
+		}
+		mp = append(mp, fmt.Sprintf("[%g,%g]", r.g.XY[n][0], r.g.XY[n][1])...)
+	}
+	mp = append(mp, `]}`...)
+	g, err := geom.ParseGeoJSON(mp)
+	if err != nil {
+		return Isochrone{}, err
+	}
+	hull := g.ConvexHull()
+	raw, err := geom.MarshalGeoJSON(hull)
+	if err != nil {
+		return Isochrone{}, err
+	}
+	return Isochrone{
+		Mode: mode, Seconds: seconds, Nodes: len(reached), State: r.Stats,
+		AreaM2: geom.AreaM2(hull), GeoJSON: string(raw), Hull: true,
+	}, nil
+}

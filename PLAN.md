@@ -399,6 +399,28 @@ relaxation, committed only if the candidate wins, and the cache is keyed by
 stale weights. That is what makes "at most two left turns" or "no more than a
 kilometre downtown" correct rather than approximate.
 
+## 5g. The three "nots" investigated
+
+- **Geodesic buffer — done for points.** `buffer_geodesic` samples the circle with
+  Vincenty's direct formula, so each vertex is an exact ellipsoidal destination
+  and the shape is right at any latitude; the area is reported both planar and on
+  the sphere. Buffering a *polygon* geodesically needs geodesic offset curves,
+  which is a real piece of work and still absent. Note for the record: the planar
+  buffer is not as wrong at 65°N as one might expect (78.0 vs 77.5 km²) because it
+  already scales longitude by cos(latitude); the geodesic version's win is
+  correctness of shape at scale and pole-ward, not a big number.
+- **Topology repair — not available.** `simplefeatures` v0.60 has per-type
+  `Validate` but no `MakeValid`/`Repair`, and our GeoJSON path rejects a
+  self-intersecting ring at parse time ("polygon ring not simple"). Verified by
+  feeding it a bowtie: the parse fails before any overlay runs, which is the
+  behaviour the README now claims.
+- **Isochrones — done as hulls.** Load the area the budget could reach (radius =
+  budget × fastest speed), Dijkstra with a cutoff, convex hull of the reachable
+  junctions. Correct about reachability, overestimates at concavities; a contoured
+  polygon (union of buffers along the frontier, then simplify) is the next step.
+  Measured at Redlands, 10 minutes from Taylor's: walk 34 junctions / 0.98 km²,
+  bike 646 / 14.0 km², drive 4957 / 198.5 km² — the ratios track the speeds.
+
 ## 6. Milestones
 
 0. **Spike: done.** Verified range reads, release layout, row-group spatial

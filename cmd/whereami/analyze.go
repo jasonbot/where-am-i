@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/jscheier/where-am-i/internal/api"
 	"github.com/jscheier/where-am-i/internal/where"
@@ -78,7 +79,8 @@ func runAnalyze(args []string) error {
 
 	// "-buffer 800 -op intersect" means "intersect the 800 m circle with B", so
 	// the circle is built first and becomes A.
-	if *buffer > 0 && *op != "buffer" {
+	geodesicOp := strings.Contains(*op, "geodesic") || strings.Contains(*op, "sphere")
+	if *buffer > 0 && *op != "buffer" && !geodesicOp {
 		c, err := svc.GeometryOp(context.Background(), api.GeometryRequest{Op: "buffer", A: aRaw, Meters: *buffer, ToleranceM: *tolerance})
 		if err != nil {
 			return err
@@ -90,6 +92,9 @@ func runAnalyze(args []string) error {
 		return err
 	}
 	fmt.Printf("%s: %.0f m2 (%.4f km2)  %.0f m perimeter/length  %d vertices", res.Op, res.AreaM2, res.AreaM2/1e6, res.LengthM, res.Vertices)
+	if res.Geodesic {
+		fmt.Printf("  [on the sphere: %.0f m2, %.4f km2]", res.AreaOnSphereM2, res.AreaOnSphereM2/1e6)
+	}
 	if res.ToleranceM > 0 {
 		fmt.Printf("  within %.2f m of a true circle", res.ToleranceM)
 	}
