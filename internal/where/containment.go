@@ -1,0 +1,240 @@
+package where
+
+import (
+	"fmt"
+	"math"
+	"sync"
+
+	"github.com/jscheier/where-am-i/internal/geo"
+	"github.com/jscheier/where-am-i/internal/mvt"
+	"github.com/jscheier/where-am-i/internal/pmtiles"
+)
+
+// PolyFeature is one decoded polygon feature from a tile, in lon/lat.
+type PolyFeature struct {
+	Name  string
+	Props map[string]string
+	Shape geo.Multi
+}
+
+// DecodeTilePolygons lifts every polygon in a tile into lon/lat. It is used by
+// the containment pass and by the tile debugging command.
+func DecodeTilePolygons(raw []byte, z, tx, ty uint32) ([]PolyFeature, error) {
+	layers, err := mvt.Unmarshal(raw)
+	if err != nil {
+		return nil, err
+	}
+	var out []PolyFeature
+	for _, layer := range layers {
+		ext := float64(layer.Extent)
+		if ext == 0 {
+			ext = 4096
+		}
+		west, north := tileLonLat(z, tx, ty)
+		east, south := tileLonLat(z, tx+1, ty+1)
+		for _, f := range layer.Features {
+			if f.Type != mvt.Polygon || len(f.Rings) == 0 {
+				continue
+			}
+			polys := ringsToPolys(f.Rings, ext, west, north, east, south)
+			if len(polys) == 0 {
+				continue
+			}
+			pf := PolyFeature{Shape: geo.Multi(polys), Props: map[string]string{}}
+			pf.Name, _ = layer.Prop(f, "@name")
+			for i := 0; i+1 < len(f.Tags); i += 2 {
+				ki, vi := int(f.Tags[i]), int(f.Tags[i+1])
+				if ki >= len(layer.Keys) || vi >= len(layer.Values) {
+					continue
+				}
+				v := layer.Values[vi]
+				val := v.S
+				if v.Kind != 's' {
+					val = fmt.Sprint(v.I)
+				}
+				pf.Props[layer.Keys[ki]] = val
+			}
+			out = append(out, pf)
+		}
+	}
+	return out, nil
+}
+
+// divisionsFromTile decodes one MVT tile and keeps the polygons holding the fix.
+// Overture's divisions archive is spatially indexed, so a single tile at the
+// deepest zoom carries every polygon that could contain the point.
+func divisionsFromTile(raw []byte, z, tx, ty uint32, lon, lat float64) ([]div, error) {
+	feats, err := DecodeTilePolygons(raw, z, tx, ty)
+	if err != nil {
+		return nil, fmt.Errorf("where: decode tile: %w", err)
+	}
+	var out []div
+	for _, f := range feats {
+		if !f.Shape.Contains(lon, lat) {
+			continue
+		}
+		land, hasLand := f.Props["is_land"]
+		b := f.Shape.BBox()
+		out = append(out, div{
+			id: f.Props["id"], subtype: f.Props["subtype"], name: f.Name,
+			country: f.Props["country"], lon: lon, lat: lat,
+			in: true, land: !hasLand || land == "true",
+			area: (b.XMax - b.XMin) * (b.YMax - b.YMin),
+		})
+	}
+	return out, nil
+}
+
+// ringsToPolys lifts MVT rings into lon/lat polygons, grouping holes with their
+// exterior by winding: in tile space (y down) an exterior ring has positive area.
+func ringsToPolys(rings [][]mvt.Pt, ext, west, north, east, south float64) []geo.Poly {
+	var out []geo.Poly
+	var cur *geo.Poly
+	for _, ring := range rings {
+		if len(ring) < 3 {
+			continue
+		}
+		pts := make([]geo.XY, len(ring))
+		for i, p := range ring {
+			fx, fy := float64(p.X)/ext, float64(p.Y)/ext
+			pts[i] = geo.XY{
+				X: west + fx*(east-west),
+				Y: north - fy*(north-south), // tile y grows southwards
+			}
+		}
+		if ringArea(ring) > 0 {
+			if cur != nil {
+				out = append(out, *cur)
+			}
+			cur = &geo.Poly{}
+			cur.Exterior = pts
+		} else if cur != nil {
+			cur.Holes = append(cur.Holes, pts)
+		}
+	}
+	if cur != nil {
+		out = append(out, *cur)
+	}
+	for i := range out {
+		out[i] = geo.NewPoly(out[i].Exterior, out[i].Holes)
+	}
+	return out
+}
+
+// ringArea is the shoelace area in tile space (sign indicates winding).
+func ringArea(ring []mvt.Pt) float64 {
+	var a float64
+	for i, j := 0, len(ring)-1; i < len(ring); j, i = i, i+1 {
+		a += float64(ring[j].X)*float64(ring[i].Y) - float64(ring[i].X)*float64(ring[j].Y)
+	}
+	return a / 2
+}
+
+// tileLonLat returns the north-west corner of a tile.
+func tileLonLat(z, x, y uint32) (lon, lat float64) {
+	n := float64(uint32(1) << z)
+	lon = float64(x)/n*360 - 180
+	lat = math.Atan(math.Sinh(math.Pi*(1-2*float64(y)/n))) * 180 / math.Pi
+	return lon, lat
+}
+
+// containmentPMTiles answers "which division polygons hold this point?" for a
+// few kilobytes instead of the tens of megabytes the parquet row groups cost.
+func (s *Service) containmentPMTiles(lon, lat float64) ([]div, error) {
+	arch, err := s.archive("divisions")
+	if err != nil {
+		return nil, err
+	}
+	if arch.maxZoom == 0 {
+		return nil, fmt.Errorf("where: divisions archive has no zoom levels")
+	}
+	s.debugf("containment: archive max zoom %d, %d root entries", arch.maxZoom, len(arch.rootEntries()))
+	for z := arch.maxZoom; ; z-- {
+		tx, ty := pmtiles.ZXYFor(lon, lat, uint32(z))
+		raw, err := arch.tile(uint32(z), tx, ty)
+		if err != nil {
+			return nil, err
+		}
+		if raw != nil {
+			s.debugf("containment: z%d/%d/%d %d bytes", z, tx, ty, len(raw))
+			return divisionsFromTile(raw, uint32(z), tx, ty, lon, lat)
+		}
+		if z == 0 {
+			return nil, nil
+		}
+	}
+}
+
+// archive opens (once) a theme's PMTiles archive.
+func (s *Service) archive(theme string) (*pmtilesArchive, error) {
+	s.archerMu.Lock()
+	if s.archers == nil {
+		s.archers = map[string]*pmtilesArchive{}
+	}
+	a := s.archers[theme]
+	s.archerMu.Unlock()
+	if a != nil {
+		if err := a.open(); err != nil {
+			return nil, err
+		}
+		return a, nil
+	}
+	a = &pmtilesArchive{svc: s, theme: theme}
+	if err := a.open(); err != nil {
+		return nil, err
+	}
+	s.archerMu.Lock()
+	s.archers[theme] = a
+	s.archerMu.Unlock()
+	return a, nil
+}
+
+type pmtilesArchive struct {
+	svc     *Service
+	theme   string
+	mu      sync.Mutex
+	arch    *pmtiles.Archive
+	maxZoom uint8
+}
+
+func (a *pmtilesArchive) open() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.arch != nil {
+		return nil
+	}
+	url, err := a.svc.Cat.ThemeArchive(a.theme)
+	if err != nil {
+		return err
+	}
+	at, size, err := a.svc.Fetch.Reader(url)
+	if err != nil {
+		return err
+	}
+	arch, err := pmtiles.Open(at, size)
+	if err != nil {
+		return err
+	}
+	a.arch = arch
+	a.maxZoom = arch.H.MaxZoom
+	return nil
+}
+
+func (a *pmtilesArchive) rootEntries() []pmtiles.Entry {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.arch == nil {
+		return nil
+	}
+	return a.arch.Root()
+}
+
+func (a *pmtilesArchive) tile(z, x, y uint32) ([]byte, error) {
+	a.mu.Lock()
+	arch := a.arch
+	a.mu.Unlock()
+	if arch == nil {
+		return nil, fmt.Errorf("where: archive not open")
+	}
+	return arch.Tile(z, x, y)
+}

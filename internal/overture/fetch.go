@@ -441,8 +441,12 @@ func (f *Fetcher) touch(k blockKey) {
 }
 
 func (f *Fetcher) blockPath(url string, idx int64) string {
+	// The block size is part of the key: the same object cached at 1 MiB and at
+	// 64 KiB would otherwise collide and hand back the wrong bytes.
 	sum := sha256.Sum256([]byte(url))
-	return filepath.Join(f.opt.Dir, hex.EncodeToString(sum[:8]), fmt.Sprintf("%08x.bin", idx))
+	return filepath.Join(f.opt.Dir,
+		fmt.Sprintf("%s-%d", hex.EncodeToString(sum[:8]), f.opt.BlockSize),
+		fmt.Sprintf("%08x.bin", idx))
 }
 
 func (f *Fetcher) diskGet(url string, idx int64) []byte {

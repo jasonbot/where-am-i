@@ -147,6 +147,28 @@ func (c *Catalog) Items(theme, typ string) ([]Item, error) {
 	return out, nil
 }
 
+// ThemeArchive returns the PMTiles URL for a theme, if the release publishes one.
+func (c *Catalog) ThemeArchive(theme string) (string, error) {
+	rel, err := c.Latest()
+	if err != nil {
+		return "", err
+	}
+	body, err := c.get(fmt.Sprintf("%s/%s/%s/catalog.json", c.base(), rel, theme), 0)
+	if err != nil {
+		return "", err
+	}
+	var doc catalogDoc
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return "", err
+	}
+	for _, l := range doc.Links {
+		if l.Rel == "pmtiles" && l.Href != "" {
+			return l.Href, nil
+		}
+	}
+	return "", fmt.Errorf("overture: release %s has no PMTiles archive for %s", rel, theme)
+}
+
 // get fetches a catalog document, optionally caching it on disk for ttl (zero
 // ttl means "this document is immutable, keep it forever").
 func (c *Catalog) get(url string, ttl time.Duration) ([]byte, error) {

@@ -115,6 +115,32 @@ func TestReaderCoalescesAndCaches(t *testing.T) {
 	}
 }
 
+// Two fetchers with different block sizes must not share cache entries.
+func TestDiskCacheKeyedByBlockSize(t *testing.T) {
+	blob := make([]byte, 32*1024)
+	for i := range blob {
+		blob[i] = byte(i)
+	}
+	srv, _ := rangeServer(t, blob)
+	dir := t.TempDir()
+
+	big := NewFetcher(FetchOptions{BlockSize: 16384, Dir: dir})
+	small := NewFetcher(FetchOptions{BlockSize: 4096, Dir: dir})
+	for _, f := range []*Fetcher{big, small} {
+		at, _, err := f.Reader(srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := make([]byte, 8192)
+		if _, err := at.ReadAt(p, 5000); err != nil {
+			t.Fatal(err)
+		}
+		if want := blob[5000 : 5000+len(p)]; !bytes.Equal(p, want) {
+			t.Fatalf("block size %d returned the wrong bytes", f.opt.BlockSize)
+		}
+	}
+}
+
 func TestFetcherStatsAndDiskCache(t *testing.T) {
 	blob := bytes.Repeat([]byte("overture"), 2048)
 	srv, gets := rangeServer(t, blob)

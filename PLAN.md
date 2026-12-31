@@ -257,13 +257,31 @@ Dependencies (all pure Go, no CGO):
 
 ---
 
+## 5a. What the whoami milestone changed in the design
+
+- **PMTiles is the access path for point queries, not parquet.** `divisions.pmtiles`
+  is 20.3 GB over range requests, but a z12 tile is 140 KB and holds every
+  polygon that can contain a fix, neighbourhoods included. The parquet
+  `division_area` row groups wanted 68 MB for the same answer. The parquet path
+  stays for things PMTiles can't do: bulk extracts, the address index, and the
+  global division point index.
+- **Cold whoami is still dominated by the ~5 MB parquet footer** of the points
+  pass, and that pass is now redundant for point queries: the z12 tile carries
+  the division points too. Dropping it should make whoami a single ~150 KB
+  request. That is the next 2–3 hours of work, not a milestone.
+- Two silent-corruption traps worth remembering: the PMTiles tile index is a
+  **Hilbert** position (not z-order), and a block cache must key on block size.
+
 ## 6. Milestones
 
 0. **Spike: done.** Verified range reads, release layout, row-group spatial
    clustering, footer index, per-file sizes and column sets. Built the coalescing
    `ReaderAt` and measured it on a real Portland query — see "Spike result" below.
 1. **Fetcher + store (1 day).** Catalog client, prune, tile cache, `warm`.
-2. **whoami (1 day).** Point index + polygon containment; the label chain.
+2. **whoami — done.** Points pass (pruned parquet row group) plus PMTiles
+   containment; label chain. Measured: cold 4.2 s / 6.8 MB (points only),
+   5.5 s / 7.9 MB (with polygons), warm 250–320 ms, and the answer is right in
+   Portland, Chicago and Berlin.
 3. **poi (1 day).** Radius and polygon, taxonomy filter.
 4. **reverse + geocode (1.5 days).** Nearest-address, address parser, name index.
 5. **Transports + docs (½ day).** REST, MCP stdio, `whereami mcp` in a client

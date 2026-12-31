@@ -7,6 +7,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -14,8 +15,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jscheier/where-am-i/internal/api"
 	"github.com/jscheier/where-am-i/internal/geo"
 	"github.com/jscheier/where-am-i/internal/overture"
+	"github.com/jscheier/where-am-i/internal/where"
 	"github.com/parquet-go/parquet-go"
 )
 
@@ -30,6 +33,10 @@ func main() {
 		err = runBench(os.Args[2:])
 	case "info":
 		err = runInfo(os.Args[2:])
+	case "tile":
+		err = runTile(os.Args[2:])
+	case "whoami":
+		err = runWhoAmI(os.Args[2:])
 	case "version":
 		fmt.Println("whereami dev")
 	case "-h", "--help", "help":
@@ -49,8 +56,10 @@ func usage() {
 	fmt.Fprint(os.Stderr, `whereami <command> [flags]
 
 commands:
+  whoami   report the administrative chain around a fix
   bench    time one point-radius POI query end to end (cold, then warm)
   info     list parquet parts for a theme/type and their extents
+  tile     dump a theme's PMTiles tile for a point, zoom by zoom
   version  print the version
 `)
 }
@@ -168,7 +177,7 @@ func runBench(args []string) error {
 				rg := d.RowGroup(i)
 				err := overture.Scan(rg, proj, func(v []parquet.Value) {
 					rowsScanned++
-					plon, plat, ok := overture.PointWKB(v[idx["geometry"]].ByteArray())
+					plon, plat, ok := geo.ParseWKBPoint(v[idx["geometry"]].ByteArray())
 					if !ok {
 						return
 					}
@@ -222,6 +231,52 @@ func runBench(args []string) error {
 	for _, p := range found {
 		fmt.Printf("  %5.0f m  %-34s %-18s %s (%.5f,%.5f)\n", p.DistM, trunc(p.Name, 34), trunc(p.Primary, 18), trunc(p.ID, 14), p.Lat, p.Lon)
 	}
+	return nil
+}
+
+func runWhoAmI(args []string) error {
+	fs := flag.NewFlagSet("whoami", flag.ExitOnError)
+	lat := fs.Float64("lat", 45.5231, "point latitude")
+	lon := fs.Float64("lon", -122.6765, "point longitude")
+	near := fs.Float64("near", 5000, "how far to look for nearby places, meters")
+	polygons := fs.Bool("polygons", false, "add the division_area containment pass (authoritative, much more data)")
+	debug := fs.Bool("debug", false, "print one line per phase")
+	release := fs.String("release", "", "pin an Overture release (default: latest)")
+	block := fs.Int64("block", 1<<20, "fetch block size in bytes")
+	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
+	_ = fs.Parse(args)
+
+	f := overture.NewFetcher(overture.FetchOptions{BlockSize: *block, Dir: *disk})
+	cat := newCatalog(*release)
+	svc := &where.Service{Cat: cat, Fetch: f, Polygons: *polygons}
+	if *debug {
+		svc.Debug = func(format string, a ...any) { fmt.Fprintf(os.Stderr, "  · "+format+"\n", a...) }
+	}
+
+	f.ResetStats()
+	t0 := time.Now()
+	res, err := svc.WhoAmI(context.Background(), api.WhoAmIRequest{
+		Point: api.Point{Lon: *lon, Lat: *lat}, NearRadiusM: *near,
+	})
+	if err != nil {
+		return err
+	}
+	elapsed := time.Since(t0)
+	st := f.Stats()
+
+	fmt.Printf("%s\n", res.Label)
+	fmt.Printf("  fix %.5f,%.5f  release %s\n", *lat, *lon, res.Release)
+	for _, d := range res.Divisions {
+		kind := "near"
+		if d.Contains {
+			kind = "in  "
+		}
+		fmt.Printf("  %s %-13s %-34s %7.1f m  %s\n", kind, d.Subtype, trunc(d.Name, 34), d.DistanceM, shortID(d.DivisionID))
+	}
+	for _, d := range res.Nearby {
+		fmt.Printf("  --- %-13s %-34s %7.1f m\n", d.Subtype, trunc(d.Name, 34), d.DistanceM)
+	}
+	fmt.Printf("  %d GET %5.2f MB %6.0f ms\n", st.Gets, float64(st.Bytes)/1e6, ms(elapsed))
 	return nil
 }
 

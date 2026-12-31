@@ -3,9 +3,8 @@
 Answer "where am I?" from [Overture Maps](https://overturemaps.org) data, exposed
 as a REST service and as a stdio MCP server. Plan: [PLAN.md](PLAN.md).
 
-Status: the data path works and is measured. The coalescing HTTP-range parquet
-reader, the catalog client, row-group pruning and the CLI exist; the four
-operations (geocode, reverse, whoami, poi) come next.
+Status: `whoami` works end to end, on both data paths. Geocode, reverse geocode
+and POI search are next.
 
 ## The one interesting bit
 
@@ -45,10 +44,76 @@ block cache matters more than the block size.
 Result of that query (3 750 places within 500 m): Roseland Theater 21 m, St.
 Andre Bessette Catholic Church 10 m, Camper 4 m — real data, real coordinates.
 
+## where am I?
+
+```sh
+$ ./whereami whoami -lat 45.5231 -lon -122.6765 -polygons
+Old Town, Portland, Multnomah County, Oregon, United States
+  fix 45.52310,-122.67650  release 2026-12-16.0
+  in   country       United States                          0.0 m
+  in   region        Oregon                                 0.0 m
+  in   county        Multnomah County                       0.0 m
+  in   locality      Portland                               0.0 m
+  in   macrohood     Old Town                               0.0 m
+  near neighborhood  Chinatown                            274.7 m
+  near microhood     Ankeny Square                        179.5 m
+```
+
+Two passes, because they answer different questions:
+
+1. **Points** (`internal/where/whoami.go`, parquet). The `divisions` theme puts a
+   representative point on every division, so one pruned row group (22 337 rows,
+   1 of 256) names the nearest locality/neighbourhood/microhood and how far away
+   each is. Cheap, works anywhere in the world, says "near", never "in".
+2. **Containment** (`internal/where/containment.go`, PMTiles). Real point-in-polygon
+   against `divisions.pmtiles`: the fix's z12 tile is **140 KB** and carries the
+   polygons of the neighbourhoods, the city, the county, the state and the
+   country. That is what turns "Chinatown is 275 m away" into "you are in Old
+   Town", and it costs one GET instead of the 68 MB the `division_area` parquet
+   row groups wanted for the same answer.
+
+Measured on this machine, Portland:
+
+| | GETs | bytes | time |
+|---|---|---|---|
+| whoami, points only, cold | 7 | 6.8 MB | 4.2 s |
+| whoami, points only, warm | 0 | 0 | 250 ms |
+| whoami with polygons, cold | 8 | 7.9 MB | 5.5 s |
+| whoami with polygons, warm | 0 | 0 | 320 ms |
+
+Almost all of the cold cost is the ~5 MB parquet footer for the points pass.
+Since a PMTiles z12 tile already carries the division points as well, the next
+optimisation is to drop the parquet pass from this path entirely — that should
+make whoami one ~150 KB request, cold.
+
+### PMTiles notes (they cost me two bugs)
+
+- `TileID` is the position on a **Hilbert curve**, not the z-order index that is
+  easy to assume; getting it wrong returns wrong-but-decodable tiles (Portland
+  resolved to Morocco). `internal/pmtiles` implements xy2d and its inverse, and
+  tests both against positions confirmed on the live archive.
+- Tile properties are not the parquet names: the display name is `@name`, not
+  `name`, and vector-tile geometry commands keep the **id in the low three bits
+  and the count above it** — `g[i]&7`, not `g[i]>>3`.
+- The block cache is keyed by URL *and block size*: two readers over the same URL
+  at 1 MiB and 64 KiB would otherwise swap halves of a tile (this one showed up
+  as a gzip error mid-stream, because the bytes really were from the wrong blocks).
+
+### Inspecting a tile
+
+```sh
+./whereami tile -lat 45.5231 -lon -122.6765 -names -maxz 12
+./whereami tile -lat 45.5231 -lon -122.6765 -at "45.5231,-122.6765"
+./whereami tile -scan 2     # which tile id holds which part of the world
+```
+
 ## Try it
 
 ```sh
 go build -o whereami ./cmd/whereami
+
+# the administrative chain around a fix
+./whereami whoami -lat 45.5231 -lon -122.6765 -polygons
 
 # time one point-radius POI query, cold then warm, over the block cache
 ./whereami bench -lat 45.5231 -lon -122.6765 -radius 500 -category cafe
@@ -64,12 +129,15 @@ Flags for `bench`: `-release` (pin a release, default tracks `latest`),
 ## Layout
 
 ```
-cmd/whereami          bench / info / version
-internal/overture     catalog.go  STAC: release, items, parquet URLs
+cmd/whereami          whoami / tile / bench / info / version
+internal/overture     catalog.go  STAC: release, items, parquet + PMTiles URLs
                       fetch.go    ranged ReaderAt: blocks, coalescing, caches
                       parquet.go  footer, row-group bbox stats, pruning
-                      rows.go     column projection, WKB point, bbox decode
-internal/geo          Rect, point-in-box, haversine
+                      rows.go     column projection, bbox decode
+internal/pmtiles      PMTiles v3: header, Hilbert TileID, directories, tiles
+internal/mvt          Mapbox vector tiles: protobuf, geometry commands
+internal/geo          Rect, haversine, WKB parse, point-in-polygon
+internal/where        whoami: the points pass and the containment pass
 internal/api          request/response types shared by REST and MCP
 ```
 
@@ -86,4 +154,15 @@ go test ./...
 The fetch tests run against an `httptest` file server and assert the properties
 that matter: one small read is one GET, a cached read is no GET, a small read
 straddling a block boundary does not drag in the neighbours, a large read is one
-GET, and a fresh process over a warm disk cache makes no requests at all.
+GET, a fresh process over a warm disk cache makes no requests at all, and cache
+entries from different block sizes never mix.
+
+`internal/where` tests the merge rules (a containing polygon beats a nearby
+point, coarse levels take the larger overlapping polygon and fine levels the
+smaller, the label names only what you are inside, finest first). Two opt-in
+tests check the network paths against a saved blob:
+
+```sh
+WHEREAMI_URL=... WHEREAMI_REF=/tmp/z0.tile go test ./internal/overture -run Remote
+WHEREAMI_PMTILES=... WHEREAMI_REF=/tmp/z0.tile go test ./internal/pmtiles -run Remote
+```
