@@ -386,10 +386,18 @@ The router's cost model is injectable: `CostFunc func(Traversal) float64` return
 a multiplier on an edge's travel time, and `-weight` compiles a JavaScript
 function into one with goja (pure Go). The traversal carries class, name, metres,
 seconds, endpoints and the signed turn angle, so the UPS no-left-turns rule is
-four lines of script and so is penalising a downtown box. Weights are cached per
-(previous edge, edge), sanitised (negatives→1, >1000 clamped), and a script that
-throws is rejected before the route starts. Routes report real `seconds` and the
-`costed_seconds` the search actually minimised.
+four lines of script and so is penalising a downtown box. Weights are sanitised
+(negatives→1, >1000 clamped) and a script that throws is rejected before the
+route starts. Routes report real `seconds` and the `costed_seconds` the search
+actually minimised.
+
+State is split two ways, because A* is a search and a route is a journey.
+`journey` is one JS object per routing run (totals, caches, seen sets). `t.state`
+is per *path*: numbers keyed by name, forked from the predecessor on every
+relaxation, committed only if the candidate wins, and the cache is keyed by
+(entry node, state version, edge) so a node whose best path changes cannot serve
+stale weights. That is what makes "at most two left turns" or "no more than a
+kilometre downtown" correct rather than approximate.
 
 ## 6. Milestones
 

@@ -706,6 +706,10 @@ func (g *Graph) findRoute(from, to int, mode Mode, names SegNames, cache *costCa
 
 	n := len(g.Nodes)
 	arriveBearing := make([]float64, n)
+	// Path state and a version per node: the version is part of the cost cache
+	// key, so a node whose best path changes invalidates its cached weights.
+	states := make([]State, n)
+	stateVer := make([]uint32, n)
 	gScore := make([]float64, n)
 	prev := make([]int, n)
 	prevEdge := make([]int, n)
@@ -743,6 +747,7 @@ func (g *Graph) findRoute(from, to int, mode Mode, names SegNames, cache *costCa
 				continue
 			}
 			edgeSecs := e.secs
+			var nextState State
 			if cache != nil {
 				prevSeg := -1
 				if cur.node != from {
@@ -753,6 +758,7 @@ func (g *Graph) findRoute(from, to int, mode Mode, names SegNames, cache *costCa
 					Class: g.classOf(e.seg), Name: nameOf(names, e.seg),
 					From: g.XY[cur.node], To: g.XY[e.to],
 					TurnDeg: turnDegrees(arriveBearing[cur.node], e.leaveBearing),
+					State:   states[cur.node].Clone(),
 				}
 				if prevSeg < 0 {
 					t.TurnDeg = 0
@@ -761,7 +767,9 @@ func (g *Graph) findRoute(from, to int, mode Mode, names SegNames, cache *costCa
 					t.PrevClass = g.classOf(prevSeg)
 					t.PrevName = nameOf(names, prevSeg)
 				}
-				edgeSecs = e.secs * cache.weight(prevSeg, e.seg, t)
+				w, next := cache.weight(cur.node, stateVer[cur.node], e, t)
+				edgeSecs = e.secs * w
+				nextState = next
 			}
 			tent := gScore[cur.node] + edgeSecs
 			if tent < gScore[e.to] {
@@ -769,6 +777,10 @@ func (g *Graph) findRoute(from, to int, mode Mode, names SegNames, cache *costCa
 				prev[e.to] = cur.node
 				prevEdge[e.to] = e.seg
 				arriveBearing[e.to] = e.arriveBearing
+				if cache != nil {
+					states[e.to] = nextState
+					stateVer[e.to]++
+				}
 				heapPush(open, heapItem{node: e.to, f: tent + h(e.to)})
 			}
 		}

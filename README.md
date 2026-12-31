@@ -567,6 +567,40 @@ Weights are sanitised, not trusted: a negative or NaN result becomes 1, anything
 over 1000 is clamped (a weight should discourage an edge, not forbid it), and a
 script that throws fails at startup rather than mid-route.
 
+#### Two kinds of memory: a route is a search *and* a journey
+
+- **`journey`** is a plain JS object created fresh for each routing run and
+  shared by every `weight()` call in it. Totals, caches, "have I seen this
+  street" — anything JavaScript can hold.
+- **`t.state`** is **per path**, numbers only. A* explores many partial paths at
+  once, so one global left-turn counter would let one branch's turns leak into
+  another. Each search node carries its own state, forked from its predecessor,
+  and a candidate that loses (worse g) is discarded along with the state it had
+  accumulated.
+
+A journey budget — no more than a kilometre of driving inside downtown Redlands:
+
+```js
+function weight(t) {
+  var used = t.state.downtown_m || 0;
+  var inDowntown = t.from[0] > -117.205 && t.from[0] < -117.165 &&
+                   t.from[1] > 34.040 && t.from[1] < 34.070;
+  if (inDowntown) used += t.metres;
+  t.state.downtown_m = used;
+  return used > 1000 ? 25 : 1;
+}
+```
+
+| weight | route | real time |
+|---|---|---|
+| none | 4 007 m straight through downtown | 4.8 min |
+| 1 km downtown budget | 8 235 m, around the edge via California St | 6.8 min |
+
+The same script shape gives the UPS rule with a per-journey left-turn budget
+(`if (t.turn_deg < -45) lefts++` and penalise past the limit), a "don't return to
+a street you have already used" rule, or a cumulative climb limit once
+elevation exists.
+
 ## Scanning a country
 
 `poi_search` is built for a bounded area: it projects a dozen columns and throws

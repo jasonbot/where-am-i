@@ -60,13 +60,19 @@ func runRoute(args []string) error {
 		pd = cacheDir() + "/transport"
 	}
 
+	// A weight script is compiled once and instantiated per route: the goja VM
+	// and the journey object belong to a single routing run.
+	var prog *where.JSProgram
 	var cost where.CostFunc
 	if *weight != "" {
 		src := *weight
 		if b, err := os.ReadFile(*weight); err == nil {
 			src = string(b)
 		}
-		if cost, err = where.NewJSCost(src); err != nil {
+		if prog, err = where.CompileJS(src); err != nil {
+			return err
+		}
+		if cost, err = prog.NewWeigher(); err != nil {
 			return err
 		}
 		fmt.Fprintln(os.Stderr, "using a JavaScript weight function")
