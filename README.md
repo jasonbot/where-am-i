@@ -382,3 +382,24 @@ organisations. Commercial use needs a separate agreement.
 Third-party modules keep their own licenses ([THIRD_PARTY.md](THIRD_PARTY.md)),
 and Overture data stays under CDLA-Permissive-2.0 with its per-source attribution
 terms — serving it is governed by those, not by this repository's license.
+
+## Where the cache lives
+
+`$WHEREAMI_CACHE`, or else the platform cache directory — `$XDG_CACHE_HOME/whereami`
+(or `~/.cache/whereami`) on Linux, `~/Library/Caches/whereami` on macOS,
+`%LocalAppData%\whereami` on Windows. Everything on disk is under that one
+directory, and every one of the paths below can be redirected per command with a
+flag (`-disk`, `-parts`) where the command takes one.
+
+| path | what | safe to delete |
+|---|---|---|
+| `blocks/` | fetched object-store blocks, keyed `<url-hash>-<block-size>/<block>.bin` | yes — refetched |
+| `catalog/` | STAC documents (release, part lists) | yes — refetched |
+| `index/divisions-<release>.idx` | the place-name index (~490 MB, one per release) | yes — rebuilt by `whereami index` |
+| `shapes/` | `geo_…` geometry references (capped at 2 000 files) | yes — refs then expire |
+| `transport/{segment,connector}/` | routing parts, one file per row group | yes — refetched |
+| `scan/places/` | scan parts, one file per row group | yes — rescan |
+
+The block cache is the one that grows: 4.1 GB on this machine after a
+country-wide sweep. `whereami prune -max 2048` trims it by size and drops blocks
+from releases other than the current one; `prune -dry-run` shows what it would do.

@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -103,12 +104,18 @@ commands:
 `)
 }
 
+// cacheDir is $WHEREAMI_CACHE, else the platform's cache directory:
+// $XDG_CACHE_HOME (or ~/.cache) on Linux, ~/Library/Caches on macOS,
+// %LocalAppData% on Windows.
 func cacheDir() string {
 	if d := os.Getenv("WHEREAMI_CACHE"); d != "" {
 		return d
 	}
+	if d, err := os.UserCacheDir(); err == nil && d != "" {
+		return filepath.Join(d, "whereami")
+	}
 	home, _ := os.UserHomeDir()
-	return home + "/.cache/whereami"
+	return filepath.Join(home, ".cache", "whereami")
 }
 
 func newCatalog(release string) *overture.Catalog {
