@@ -534,6 +534,39 @@ Limits, measured rather than guessed:
   router), no elevation, no transit, no access-restriction time windows, and one
   query at a time — a country needs contraction hierarchies.
 
+### Plugging in your own traversal cost
+
+The cost model is a hook, not a constant: `-weight` takes a JavaScript file (or
+source, run in [goja](https://github.com/dop251/goja) — pure Go, no cgo) that
+defines `weight(t)` and returns a multiplier on an edge's travel time.
+
+```js
+// The UPS rule: avoid left turns by making them expensive.
+function weight(t) {
+  if (t.turn_deg < -45) return 15;
+  return 1;
+}
+```
+
+`t` carries `metres`, `seconds`, `class`, `name`, `from`/`to` as `[lon, lat]`,
+the previous edge's `prev_class`/`prev_name`, and `turn_deg` — signed, positive
+to the right. Taylor's Bar and Grill to The Flamingo, Redlands:
+
+| weight | route | real time | search objective |
+|---|---|---|---|
+| none | 4 007 m via Barton Rd → Brookside Ave → W Citrus Ave | 4.8 min | 4.8 min |
+| no left turns | 7 126 m via California St and the 10 | 6.3 min | 6.6 min |
+| downtown ×3 | 6 163 m via Alabama St and the 10 | 5.9 min | 8.6 min |
+
+The table's last column is why the router reports both `seconds` and
+`costed_seconds`: a weight function changes what the search minimises, not how
+long the drive takes. Results are cached per (previous edge, edge) pair, so a
+script runs once per traversal no matter how often A* relaxes it.
+
+Weights are sanitised, not trusted: a negative or NaN result becomes 1, anything
+over 1000 is clamped (a weight should discourage an edge, not forbid it), and a
+script that throws fails at startup rather than mid-route.
+
 ## Scanning a country
 
 `poi_search` is built for a bounded area: it projects a dozen columns and throws

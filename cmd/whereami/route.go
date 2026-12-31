@@ -24,6 +24,7 @@ func runRoute(args []string) error {
 	parts := fs.String("parts", "", "part cache (default: <cache>/transport)")
 	onDemand := fs.Bool("on-demand", true, "pull only the row groups the search needs (default); -bbox extracts an area up front instead")
 	loads := fs.Int("loads", 12, "on-demand: maximum row-group loads before giving up")
+	weight := fs.String("weight", "", "JavaScript file (or inline source) defining weight(t) -> multiplier on travel time")
 	asJSON := fs.Bool("json", false, "print the route as JSON")
 	debug := fs.Bool("debug", false, "print extraction detail")
 	release := fs.String("release", "", "pin an Overture release")
@@ -59,11 +60,23 @@ func runRoute(args []string) error {
 		pd = cacheDir() + "/transport"
 	}
 
+	var cost where.CostFunc
+	if *weight != "" {
+		src := *weight
+		if b, err := os.ReadFile(*weight); err == nil {
+			src = string(b)
+		}
+		if cost, err = where.NewJSCost(src); err != nil {
+			return err
+		}
+		fmt.Fprintln(os.Stderr, "using a JavaScript weight function")
+	}
+
 	var rt where.Route
 	if *bbox == "" && *onDemand {
 		// Best effort: pull the row groups around both ends, then widen around
 		// whichever node came closest to the destination until a path exists.
-		r := svc.NewRouter(where.RouterOptions{Mode: where.Mode(*mode), PartsDir: pd, Workers: *workers, MaxLoads: *loads})
+		r := svc.NewRouter(where.RouterOptions{Mode: where.Mode(*mode), PartsDir: pd, Workers: *workers, MaxLoads: *loads, Cost: cost})
 		if rt, err = r.Route(fromLon, fromLat, toLon, toLat); err != nil {
 			return err
 		}
@@ -93,7 +106,7 @@ func runRoute(args []string) error {
 		}
 		fromNode, fromSnap := g.Nearest(fromLon, fromLat)
 		toNode, toSnap := g.Nearest(toLon, toLat)
-		rt = g.FindRoute(fromNode, toNode, where.Mode(*mode), names)
+		rt, _ = g.FindRouteCosted(fromNode, toNode, where.Mode(*mode), names, cost)
 		rt.SnapFrom, rt.SnapTo = fromSnap, toSnap
 		if rt.Meters == 0 {
 			return fmt.Errorf("no route found (snapped %.0f m and %.0f m from the ends)", fromSnap, toSnap)
@@ -107,6 +120,9 @@ func runRoute(args []string) error {
 	}
 	fmt.Printf("%s route: %.0f m, %.1f min, %d nodes (snapped %.0f m / %.0f m)\n",
 		rt.Mode, rt.Meters, rt.Seconds/60, rt.Nodes, rt.SnapFrom, rt.SnapTo)
+	if rt.CostedSeconds > 0 && rt.Seconds > 0 && rt.CostedSeconds/rt.Seconds > 1.05 {
+		fmt.Printf("  weighted: the search minimised %.1f min of costed time\n", rt.CostedSeconds/60)
+	}
 	shown := 0
 	for _, leg := range rt.Legs {
 		if leg.Meters < 5 {

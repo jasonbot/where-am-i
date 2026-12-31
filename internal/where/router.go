@@ -28,6 +28,8 @@ type RouterOptions struct {
 	MaxLoads int
 	// Radius of the box loaded around a point, in degrees.
 	LoadRadius float64
+	// Cost, when set, multiplies each edge's travel time.
+	Cost CostFunc
 }
 
 // RouterStats reports what a route cost.
@@ -298,11 +300,14 @@ func (r *Router) add(net Network) {
 		secs := metres / speed
 		si := len(r.names)
 		r.names = append(r.names, seg.Name)
+		r.g.segClass = append(r.g.segClass, seg.Class)
 		ia := r.g.node(seg.Connects[0], a)
 		ib := r.g.node(seg.Connects[len(seg.Connects)-1], b)
-		r.g.adj[ia] = append(r.g.adj[ia], halfEdge{to: ib, metres: metres, secs: secs, seg: si})
+		leave, arrive := edgeBearings(seg.Line, true)
+		r.g.adj[ia] = append(r.g.adj[ia], halfEdge{to: ib, metres: metres, secs: secs, seg: si, leaveBearing: leave, arriveBearing: arrive})
 		if !seg.Oneway {
-			r.g.adj[ib] = append(r.g.adj[ib], halfEdge{to: ia, metres: metres, secs: secs, seg: si})
+			rleave, rarrive := edgeBearings(seg.Line, false)
+			r.g.adj[ib] = append(r.g.adj[ib], halfEdge{to: ia, metres: metres, secs: secs, seg: si, leaveBearing: rleave, arriveBearing: rarrive})
 		}
 		r.segID[seg.ID] = true
 	}
@@ -359,7 +364,7 @@ func (r *Router) Route(fromLon, fromLat, toLon, toLat float64) (Route, error) {
 		var frontier []int
 		for i, a := range fromNodes {
 			for j, b := range toNodes {
-				rt, fr := r.g.FindRouteWithFrontier(a, b, r.opt.Mode, r.names)
+				rt, fr := r.g.FindRouteCosted(a, b, r.opt.Mode, r.names, r.opt.Cost)
 				if rt.Meters > 0 {
 					rt.SnapFrom, rt.SnapTo = fromDists[i], toDists[j]
 					if best.Meters == 0 || rt.Meters+fromDists[i]+toDists[j] < best.Meters+best.SnapFrom+best.SnapTo {

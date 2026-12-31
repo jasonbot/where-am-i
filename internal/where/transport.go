@@ -347,6 +347,8 @@ type Graph struct {
 	adj     [][]halfEdge // outgoing edges
 	nodeIdx map[string]int
 	comp    *components // invalidated whenever the graph grows
+	// segClass is the road class per edge index, for cost functions.
+	segClass []string
 }
 
 type halfEdge struct {
@@ -354,6 +356,11 @@ type halfEdge struct {
 	metres float64
 	secs   float64
 	seg    int // index into names
+	// leaveBearing is the compass bearing as the edge is left, arriveBearing as
+	// it is arrived on: together with the previous edge's arriveBearing they make
+	// a turn angle, which is what a no-left-turns rule needs.
+	leaveBearing  float64
+	arriveBearing float64
 }
 
 // SegNames keeps the street name of each edge for turn-by-turn output.
@@ -435,12 +442,15 @@ func BuildGraph(net Network, mode Mode) (*Graph, SegNames) {
 		secs := metres / speed
 		si := len(edgeName)
 		edgeName = append(edgeName, seg.Name)
+		g.segClass = append(g.segClass, seg.Class)
 
 		ia, ib := addNode(seg.Connects[0], a), addNode(seg.Connects[len(seg.Connects)-1], b)
+		leave, arrive := edgeBearings(seg.Line, true)
 		g.adj = growTo(g.adj, ia, ib)
-		g.adj[ia] = append(g.adj[ia], halfEdge{to: ib, metres: metres, secs: secs, seg: si})
+		g.adj[ia] = append(g.adj[ia], halfEdge{to: ib, metres: metres, secs: secs, seg: si, leaveBearing: leave, arriveBearing: arrive})
 		if !seg.Oneway {
-			g.adj[ib] = append(g.adj[ib], halfEdge{to: ia, metres: metres, secs: secs, seg: si})
+			rleave, rarrive := edgeBearings(seg.Line, false)
+			g.adj[ib] = append(g.adj[ib], halfEdge{to: ia, metres: metres, secs: secs, seg: si, leaveBearing: rleave, arriveBearing: rarrive})
 		}
 	}
 	names = edgeName
@@ -459,6 +469,39 @@ func growTo(adj [][]halfEdge, i, j int) [][]halfEdge {
 }
 
 // polylineMeters is the length of a lon/lat polyline.
+// bearing is the initial compass bearing from one point to another, degrees
+// clockwise from north.
+func bearing(lon1, lat1, lon2, lat2 float64) float64 {
+	rad := math.Pi / 180
+	dLon := (lon2 - lon1) * rad
+	y := math.Sin(dLon) * math.Cos(lat2*rad)
+	x := math.Cos(lat1*rad)*math.Sin(lat2*rad) - math.Sin(lat1*rad)*math.Cos(lat2*rad)*math.Cos(dLon)
+	return math.Mod(math.Atan2(y, x)/rad+360, 360)
+}
+
+// edgeBearings returns the leave and arrive bearings of a polyline, in either
+// direction.
+func edgeBearings(line [][2]float64, forward bool) (leave, arrive float64) {
+	if len(line) < 2 {
+		return 0, 0
+	}
+	first, second := line[0], line[1]
+	last, penult := line[len(line)-1], line[len(line)-2]
+	if forward {
+		return bearing(first[0], first[1], second[0], second[1]),
+			bearing(penult[0], penult[1], last[0], last[1])
+	}
+	return bearing(last[0], last[1], penult[0], penult[1]),
+		bearing(second[0], second[1], first[0], first[1])
+}
+
+// turnDegrees is the signed angle from one bearing to the next, in [-180,180],
+// positive to the right.
+func turnDegrees(fromBearing, toBearing float64) float64 {
+	d := math.Mod(toBearing-fromBearing+540, 360) - 180
+	return d
+}
+
 func polylineMeters(line [][2]float64) float64 {
 	var m float64
 	for i := 1; i < len(line); i++ {
@@ -604,13 +647,16 @@ func (g *Graph) NearestN(lon, lat float64, n int) ([]int, []float64) {
 
 // Route is the result of a shortest-path search.
 type Route struct {
-	Meters   float64    `json:"meters"`
-	Seconds  float64    `json:"seconds"`
-	Nodes    int        `json:"nodes"`
-	Legs     []RouteLeg `json:"legs"`
-	SnapFrom float64    `json:"snap_from_m"`
-	SnapTo   float64    `json:"snap_to_m"`
-	Mode     Mode       `json:"mode"`
+	Meters  float64 `json:"meters"`
+	Seconds float64 `json:"seconds"` // real travel time
+	// CostedSeconds is the objective the search minimised, which differs from
+	// Seconds when a weight function is in play.
+	CostedSeconds float64    `json:"costed_seconds,omitempty"`
+	Nodes         int        `json:"nodes"`
+	Legs          []RouteLeg `json:"legs"`
+	SnapFrom      float64    `json:"snap_from_m"`
+	SnapTo        float64    `json:"snap_to_m"`
+	Mode          Mode       `json:"mode"`
 }
 
 // RouteLeg is one named stretch of the route.
@@ -624,8 +670,14 @@ type RouteLeg struct {
 // fastest speed, which is admissible: no edge can beat a straight line at the
 // speed limit of the fastest class.
 func (g *Graph) FindRoute(from, to int, mode Mode, names SegNames) Route {
-	rt, _ := g.FindRouteWithFrontier(from, to, mode, names)
+	rt, _ := g.FindRouteCosted(from, to, mode, names, nil)
 	return rt
+}
+
+// FindRouteCosted is FindRoute with a pluggable traversal cost.
+func (g *Graph) FindRouteCosted(from, to int, mode Mode, names SegNames, cost CostFunc) (Route, []int) {
+	cache := newCostCache(cost)
+	return g.findRoute(from, to, mode, names, cache)
 }
 
 // FindRouteWithFrontier is FindRoute, and also reports the settled nodes that
@@ -634,6 +686,10 @@ func (g *Graph) FindRoute(from, to int, mode Mode, names SegNames) Route {
 // one node is not enough, because a single frontier can sit behind a river with
 // no bridge for kilometres.
 func (g *Graph) FindRouteWithFrontier(from, to int, mode Mode, names SegNames) (Route, []int) {
+	return g.findRoute(from, to, mode, names, nil)
+}
+
+func (g *Graph) findRoute(from, to int, mode Mode, names SegNames, cache *costCache) (Route, []int) {
 	if from < 0 || to < 0 || from == to {
 		return Route{}, nil
 	}
@@ -649,6 +705,7 @@ func (g *Graph) FindRouteWithFrontier(from, to int, mode Mode, names SegNames) (
 	}
 
 	n := len(g.Nodes)
+	arriveBearing := make([]float64, n)
 	gScore := make([]float64, n)
 	prev := make([]int, n)
 	prevEdge := make([]int, n)
@@ -685,11 +742,33 @@ func (g *Graph) FindRouteWithFrontier(from, to int, mode Mode, names SegNames) (
 			if done[e.to] {
 				continue
 			}
-			tent := gScore[cur.node] + e.secs
+			edgeSecs := e.secs
+			if cache != nil {
+				prevSeg := -1
+				if cur.node != from {
+					prevSeg = prevEdge[cur.node]
+				}
+				t := Traversal{
+					Metres: e.metres, Seconds: e.secs,
+					Class: g.classOf(e.seg), Name: nameOf(names, e.seg),
+					From: g.XY[cur.node], To: g.XY[e.to],
+					TurnDeg: turnDegrees(arriveBearing[cur.node], e.leaveBearing),
+				}
+				if prevSeg < 0 {
+					t.TurnDeg = 0
+					t.PrevClass, t.PrevName = "", ""
+				} else {
+					t.PrevClass = g.classOf(prevSeg)
+					t.PrevName = nameOf(names, prevSeg)
+				}
+				edgeSecs = e.secs * cache.weight(prevSeg, e.seg, t)
+			}
+			tent := gScore[cur.node] + edgeSecs
 			if tent < gScore[e.to] {
 				gScore[e.to] = tent
 				prev[e.to] = cur.node
 				prevEdge[e.to] = e.seg
+				arriveBearing[e.to] = e.arriveBearing
 				heapPush(open, heapItem{node: e.to, f: tent + h(e.to)})
 			}
 		}
@@ -717,19 +796,34 @@ func (g *Graph) FindRouteWithFrontier(from, to int, mode Mode, names SegNames) (
 	rt := Route{Nodes: len(path), Mode: mode}
 	for i := 1; i < len(path); i++ {
 		a, b := path[i-1], path[i]
-		var meters float64
 		for _, e := range g.adj[a] {
 			if e.to == b {
-				meters = e.metres
+				rt.Meters += e.metres
+				rt.Seconds += e.secs
 				rt.Legs = append(rt.Legs, RouteLeg{Name: names[e.seg], Meters: e.metres, Seconds: e.secs})
 				break
 			}
 		}
-		rt.Meters += meters
 	}
-	rt.Seconds = gScore[to]
+	rt.CostedSeconds = gScore[to]
 	rt.Legs = mergeLegs(rt.Legs)
 	return rt, nil
+}
+
+// classOf returns the road class of an edge index.
+func (g *Graph) classOf(seg int) string {
+	if seg < 0 || seg >= len(g.segClass) {
+		return ""
+	}
+	return g.segClass[seg]
+}
+
+// nameOf returns the street name of an edge index.
+func nameOf(names SegNames, seg int) string {
+	if seg < 0 || seg >= len(names) {
+		return ""
+	}
+	return names[seg]
 }
 
 // bestByDistance sorts candidate frontier nodes by their distance to the goal.

@@ -380,6 +380,17 @@ hand-rolled A* matches OSRM within 2% on distance, the libraries are worth
 taking for the *parts* — a better heap, contraction hierarchies at scale, RAPTOR
 for timetables — rather than replacing the pipeline.
 
+## 5f. Pluggable traversal cost
+
+The router's cost model is injectable: `CostFunc func(Traversal) float64` returns
+a multiplier on an edge's travel time, and `-weight` compiles a JavaScript
+function into one with goja (pure Go). The traversal carries class, name, metres,
+seconds, endpoints and the signed turn angle, so the UPS no-left-turns rule is
+four lines of script and so is penalising a downtown box. Weights are cached per
+(previous edge, edge), sanitised (negatives→1, >1000 clamped), and a script that
+throws is rejected before the route starts. Routes report real `seconds` and the
+`costed_seconds` the search actually minimised.
+
 ## 6. Milestones
 
 0. **Spike: done.** Verified range reads, release layout, row-group spatial
