@@ -150,21 +150,32 @@ type POIResult struct {
 
 // GeometryRequest is one analytical operation on GeoJSON input.
 type GeometryRequest struct {
-	Op     string          `json:"op" jsonschema:"one of buffer, intersect, union, difference, simplify, measure"`
-	A      json.RawMessage `json:"a" jsonschema:"GeoJSON geometry, Feature or FeatureCollection"`
-	B      json.RawMessage `json:"b,omitempty" jsonschema:"second geometry, for intersect/union/difference"`
-	Meters float64         `json:"meters,omitempty" jsonschema:"buffer distance or simplify tolerance, in meters"`
+	Op string `json:"op" jsonschema:"one of buffer, intersect, union, difference, simplify, measure"`
+	// A is inline GeoJSON, or give ARef (a geo_* handle from an earlier result)
+	// or DivisionID (an Overture division id, which needs a hint point).
+	A          json.RawMessage `json:"a,omitempty" jsonschema:"GeoJSON geometry, Feature or FeatureCollection"`
+	ARef       string          `json:"a_ref,omitempty" jsonschema:"reference to a geometry returned earlier, e.g. geo_1a2b3c4d5e6f"`
+	DivisionID string          `json:"division_id,omitempty" jsonschema:"Overture division id; needs division_lat/division_lon as a hint"`
+	B          json.RawMessage `json:"b,omitempty" jsonschema:"second geometry, for intersect/union/difference"`
+	BRef       string          `json:"b_ref,omitempty" jsonschema:"reference to a second geometry returned earlier"`
+	Meters     float64         `json:"meters,omitempty" jsonschema:"buffer distance or simplify tolerance, in meters"`
+	Lat        *float64        `json:"division_lat,omitempty" jsonschema:"hint latitude inside the division"`
+	Lon        *float64        `json:"division_lon,omitempty" jsonschema:"hint longitude inside the division"`
 }
 
 // GeometryResult carries the resulting geometry and its measurements.
 type GeometryResult struct {
-	Op string `json:"op"`
-	// GeoJSON is the resulting geometry as GeoJSON text.
-	GeoJSON string    `json:"geojson,omitempty"`
+	Op      string    `json:"op"`
+	GeoJSON string    `json:"geojson,omitempty"` // the resulting geometry as GeoJSON text
 	AreaM2  float64   `json:"area_m2"`
 	LengthM float64   `json:"length_m"` // perimeter for polygons
 	BBox    []float64 `json:"bbox,omitempty"`
 	Empty   bool      `json:"empty"`
+	// Ref identifies this geometry, so the next call can pass it instead of
+	// sending the GeoJSON again.
+	Ref string `json:"ref,omitempty"`
+	// Source says where A came from: geojson, ref or division.
+	Source string `json:"source,omitempty"`
 }
 
 // StatsRequest counts features inside an area.
@@ -177,6 +188,9 @@ type StatsRequest struct {
 	Limit         int             `json:"limit,omitempty"`
 	OpenOnly      bool            `json:"open_only,omitempty"`
 	MinConfidence float64         `json:"min_confidence,omitempty"`
+	// Either inline Polygon, PolygonRef (geo_*) or DivisionID with a point hint.
+	PolygonRef string `json:"polygon_ref,omitempty" jsonschema:"reference to a geometry returned earlier, e.g. geo_1a2b3c4d5e6f"`
+	DivisionID string `json:"division_id,omitempty" jsonschema:"Overture division id to count inside; the point is used as a hint"`
 }
 
 // CategoryCount is one row of the histogram.

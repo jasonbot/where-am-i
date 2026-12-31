@@ -75,8 +75,15 @@ func divisionsFromTile(raw []byte, z, tx, ty uint32, lon, lat float64) ([]div, e
 		}
 		land, hasLand := f.Props["is_land"]
 		b := f.Shape.BBox()
+		// Expose the division id, not the area feature id: it is the handle a
+		// caller can hand back to us (division_id) and the one that matches the
+		// point layer.
+		id := f.Props["division_id"]
+		if id == "" {
+			id = f.Props["id"]
+		}
 		out = append(out, div{
-			id: f.Props["id"], subtype: f.Props["subtype"], name: f.Name,
+			id: id, subtype: f.Props["subtype"], name: f.Name,
 			names:   f.Props["names"],
 			country: f.Props["country"], lon: lon, lat: lat,
 			in: true, land: !hasLand || land == "true",

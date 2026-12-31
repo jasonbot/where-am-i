@@ -329,6 +329,15 @@ New surface: `geometry_op` (buffer/intersect/union/difference/simplify/measure)
 and `poi_stats` (select-in-polygon with a category histogram and density), on
 MCP and as `/v1/geometry` and `/v1/stats`.
 
+Handles instead of payloads: every result returns a content-addressed `ref`
+(`geo_…`, stored under `<cache>/shapes`, capped oldest-first) and every geometry
+input accepts one; division ids resolve to real polygons by searching the tile
+that holds the hint point and stitching the neighbouring tiles (tile geometry is
+clipped, so a single tile under-reported San Leandro as 8 km² against a real
+40.2 — stitched it reads 40.1). Place and address GERS ids are returned for
+joining but are not resolvable: Overture indexes spatially, so id lookup over
+99 M places would be a scan.
+
 ## 6. Milestones
 
 0. **Spike: done.** Verified range reads, release layout, row-group spatial

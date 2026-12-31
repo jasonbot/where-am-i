@@ -352,9 +352,43 @@ What it is not:
   bounding box, then filters; a continental polygon is many row groups.
 
 MCP tools for analysis: `geometry_op` (buffer/intersect/union/difference/
-simplify/measure on GeoJSON) and `poi_stats` (count inside an area, histogram by
-category, area and density). Both are also on REST as `/v1/geometry` and
-`/v1/stats`.
+simplify/measure) and `poi_stats` (count inside an area, histogram by category,
+area and density). Both are also on REST as `/v1/geometry` and `/v1/stats`.
+
+### You rarely have to send GeoJSON
+
+Every result carries a **`ref`**, and every input that takes a geometry accepts a
+ref instead of the coordinates:
+
+```sh
+# Whoami gives you the division ids ...
+$ curl -s 'localhost:8787/v1/whoami?lat=37.738478&lon=-122.144079'
+  {"locality": {"name": "San Leandro", "division_id": "3f338d7e-…"}}
+
+# ... which resolve to the real polygon (tile fragments stitched back together)
+$ ./whereami analyze -op measure -division 3f338d7e-ecbb-482a-8614-ffe902363e8b \
+    -lat 37.738478 -lon -122.144079
+measure: 40104630 m2 (40.1046 km2)  33050 m perimeter  source division  ref geo_c8f197a75527
+
+# ... and that ref is a handle for the next call
+$ ./whereami analyze -op buffer -a-ref geo_c8f197a75527 -meters 300
+buffer: 49562829 m2 (49.5628 km2)  30381 m  source ref  ref geo_b190be54664e
+```
+
+- **Refs (`geo_…`)** are the hash of the geometry's text, so the same shape always
+  has the same id. They are stored in `<cache>/shapes` and capped at 2 000 files,
+  oldest reaped first, so a reference survives a restart but can expire —
+  the error says so and asks for the geometry instead.
+- **Division ids** need a hint point, because Overture's files are indexed
+  spatially, not by id: the divisions tile that contains the hint is searched for
+  that `division_id`, and the neighbouring tiles are walked while the division
+  keeps appearing, so a city spanning four tiles is stitched back into one
+  polygon (San Leandro read 8 km² from one tile, 40.1 km² stitched, against a real
+  40.2 km²).
+- **Place and address GERS ids** are returned in results (`gers_id`) so an agent
+  can dedupe, join and cite them, but they are *not* resolvable to geometry:
+  there is no id index over 99 M places, so a lookup by place id would be a scan.
+  Use the point a search already gave you.
 
 ## REST and MCP
 

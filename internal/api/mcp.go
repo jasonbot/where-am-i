@@ -47,10 +47,15 @@ type POIInput struct {
 }
 
 type GeometryInput struct {
-	Op     string  `json:"op" jsonschema:"buffer, intersect, union, difference, simplify or measure"`
-	A      string  `json:"a" jsonschema:"GeoJSON geometry, Feature or FeatureCollection"`
-	B      string  `json:"b,omitempty" jsonschema:"second geometry for intersect/union/difference"`
-	Meters float64 `json:"meters,omitempty" jsonschema:"buffer distance or simplify tolerance in metres"`
+	Op          string   `json:"op" jsonschema:"buffer, intersect, union: difference, simplify or measure"`
+	A           string   `json:"a,omitempty" jsonschema:"GeoJSON geometry, Feature or FeatureCollection"`
+	ARef        string   `json:"a_ref,omitempty" jsonschema:"a ref from an earlier result (geo_...), instead of a"`
+	B           string   `json:"b,omitempty" jsonschema:"second geometry for intersect/union/difference"`
+	BRef        string   `json:"b_ref,omitempty" jsonschema:"a ref for the second geometry"`
+	DivisionID  string   `json:"division_id,omitempty" jsonschema:"Overture division id to use as a, with division_lat/division_lon as a hint"`
+	DivisionLat *float64 `json:"division_lat,omitempty"`
+	DivisionLon *float64 `json:"division_lon,omitempty"`
+	Meters      float64  `json:"meters,omitempty" jsonschema:"buffer distance or simplify tolerance in metres"`
 }
 
 type StatsInput struct {
@@ -58,6 +63,8 @@ type StatsInput struct {
 	Lon        *float64 `json:"lon,omitempty" jsonschema:"centre longitude"`
 	RadiusM    float64  `json:"radius_m,omitempty" jsonschema:"radius in meters, default 250"`
 	Polygon    string   `json:"polygon,omitempty" jsonschema:"GeoJSON Polygon or MultiPolygon to count inside"`
+	PolygonRef string   `json:"polygon_ref,omitempty" jsonschema:"a ref from an earlier result (geo_...), instead of polygon"`
+	DivisionID string   `json:"division_id,omitempty" jsonschema:"Overture division id to count inside, with lat/lon as a hint"`
 	Categories []string `json:"categories,omitempty" jsonschema:"optional category filter"`
 	Name       string   `json:"name,omitempty" jsonschema:"optional name filter"`
 	Limit      int      `json:"limit,omitempty"`
@@ -149,7 +156,11 @@ func MCPServer(svc Service) *mcp.Server {
 		Name:        "geometry_op",
 		Description: "Run planar geometry on GeoJSON: buffer a shape by metres, intersect/union/difference two shapes, simplify, or just measure area and perimeter. Use it for 'how big is this', 'clip this to that', 'what is within 500 m of here'.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in GeometryInput) (*mcp.CallToolResult, GeometryResult, error) {
-		req := GeometryRequest{Op: in.Op, A: []byte(in.A), Meters: in.Meters}
+		req := GeometryRequest{Op: in.Op, ARef: in.ARef, BRef: in.BRef, DivisionID: in.DivisionID, Meters: in.Meters}
+		req.Lat, req.Lon = in.DivisionLat, in.DivisionLon
+		if in.A != "" {
+			req.A = []byte(in.A)
+		}
 		if in.B != "" {
 			req.B = []byte(in.B)
 		}
@@ -157,7 +168,7 @@ func MCPServer(svc Service) *mcp.Server {
 		if err != nil {
 			return errorResult(err), GeometryResult{}, nil
 		}
-		text := fmt.Sprintf("%s: area %.0f m2 (%.4f km2), length %.0f m", res.Op, res.AreaM2, res.AreaM2/1e6, res.LengthM)
+		text := fmt.Sprintf("%s: area %.0f m2 (%.4f km2), length %.0f m  ref %s", res.Op, res.AreaM2, res.AreaM2/1e6, res.LengthM, res.Ref)
 		if res.Empty {
 			text += " — empty result"
 		}
@@ -168,7 +179,8 @@ func MCPServer(svc Service) *mcp.Server {
 		Name:        "poi_stats",
 		Description: "Count points of interest inside a polygon or a radius and return a histogram by category with the area and density. Use it for 'how many coffee shops are in this neighbourhood' or 'what kinds of places are within 500 m'.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in StatsInput) (*mcp.CallToolResult, StatsResult, error) {
-		req := StatsRequest{RadiusM: in.RadiusM, Categories: in.Categories, Name: in.Name, Limit: in.Limit, OpenOnly: in.OpenOnly}
+		req := StatsRequest{RadiusM: in.RadiusM, Categories: in.Categories, Name: in.Name, Limit: in.Limit, OpenOnly: in.OpenOnly,
+			PolygonRef: in.PolygonRef, DivisionID: in.DivisionID}
 		if in.Lat != nil && in.Lon != nil {
 			req.Point = &Point{Lon: *in.Lon, Lat: *in.Lat}
 		}

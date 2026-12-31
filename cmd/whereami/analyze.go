@@ -17,6 +17,9 @@ func runAnalyze(args []string) error {
 	op := fs.String("op", "measure", "buffer | intersect | union | difference | simplify | measure")
 	a := fs.String("a", "", "GeoJSON file (or - for stdin) for the first geometry")
 	b := fs.String("b", "", "GeoJSON file for the second geometry")
+	aRef := fs.String("a-ref", "", "reference to an earlier geometry (geo_...) instead of -a")
+	bRef := fs.String("b-ref", "", "reference to an earlier geometry instead of -b")
+	division := fs.String("division", "", "Overture division id to use as A (needs -lat/-lon as a hint)")
 	meters := fs.Float64("meters", 0, "buffer distance or simplify tolerance, in meters")
 	lat := fs.Float64("lat", 0, "shortcut: build A from a point + -buffer")
 	lon := fs.Float64("lon", 0, "shortcut longitude")
@@ -39,6 +42,8 @@ func runAnalyze(args []string) error {
 			return err
 		}
 		aRaw = b
+	case *aRef != "" || *division != "":
+		// geometry comes from the ref or the division id
 	case *buffer > 0:
 		aRaw = []byte(fmt.Sprintf(`{"type":"Point","coordinates":[%f,%f]}`, *lon, *lat))
 		if *op == "measure" || *op == "area" {
@@ -48,7 +53,11 @@ func runAnalyze(args []string) error {
 	default:
 		return fmt.Errorf("give -a file.geojson, or -lat/-lon with -buffer")
 	}
-	req := api.GeometryRequest{Op: *op, A: aRaw, Meters: *meters}
+	req := api.GeometryRequest{Op: *op, A: aRaw, Meters: *meters, ARef: *aRef, BRef: *bRef, DivisionID: *division}
+	if *division != "" {
+		latv, lonv := *lat, *lon
+		req.Lat, req.Lon = &latv, &lonv
+	}
 	if *b != "" {
 		bb, err := os.ReadFile(*b)
 		if err != nil {
@@ -71,7 +80,8 @@ func runAnalyze(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s: %.0f m2 (%.4f km2)  %.0f m perimeter/length\n", res.Op, res.AreaM2, res.AreaM2/1e6, res.LengthM)
+	fmt.Printf("%s: %.0f m2 (%.4f km2)  %.0f m perimeter/length  source %s  ref %s\n",
+		res.Op, res.AreaM2, res.AreaM2/1e6, res.LengthM, res.Source, res.Ref)
 	if res.Empty {
 		fmt.Println("  (empty result)")
 		return nil
@@ -92,6 +102,8 @@ func runStats(args []string) error {
 	lon := fs.Float64("lon", 0, "centre longitude")
 	radius := fs.Float64("radius", 300, "radius in meters")
 	polyFile := fs.String("polygon", "", "GeoJSON Polygon/MultiPolygon to count inside, instead of a radius")
+	polyRef := fs.String("polygon-ref", "", "reference to an earlier geometry (geo_...) to count inside")
+	division := fs.String("division", "", "Overture division id to count inside (needs -lat/-lon as a hint)")
 	categories := fs.String("category", "", "comma-separated categories to count")
 	name := fs.String("name", "", "only places whose name contains this text")
 	limit := fs.Int("limit", 500, "how many features to read")
@@ -122,7 +134,11 @@ func runStats(args []string) error {
 			return err
 		}
 		req.Polygon = b
-		req.Point = nil
+	}
+	req.PolygonRef = *polyRef
+	req.DivisionID = *division
+	if req.Polygon != nil || req.PolygonRef != "" || req.DivisionID != "" {
+		// the point stays as the hint for a division lookup
 	}
 	f.ResetStats()
 	res, err := svc.PolygonStats(context.Background(), req)
