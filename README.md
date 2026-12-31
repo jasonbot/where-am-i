@@ -4,7 +4,7 @@ Answer "where is this, what's around it, and how do I get there" from
 [Overture Maps](https://overturemaps.org) data — as a REST service and as a
 stdio MCP server, in pure Go with no cgo. Four location operations, spatial
 analysis, isochrones, walk/bike/drive routing, and a scanner for whole-country
-questions. Plan and measurements: [PLAN.md](PLAN.md).
+questions..
 
 ```sh
 go build -o whereami ./cmd/whereami

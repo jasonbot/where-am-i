@@ -9,8 +9,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/jscheier/where-am-i/internal/api"
-	"github.com/jscheier/where-am-i/internal/where"
+	"github.com/jasonbot/where-am-i/internal/api"
+	"github.com/jasonbot/where-am-i/internal/where"
 )
 
 func runAnalyze(args []string) error {

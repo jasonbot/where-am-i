@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jscheier/where-am-i/internal/geo"
-	"github.com/jscheier/where-am-i/internal/where"
+	"github.com/jasonbot/where-am-i/internal/geo"
+	"github.com/jasonbot/where-am-i/internal/where"
 )
 
 func runWarm(args []string) error {

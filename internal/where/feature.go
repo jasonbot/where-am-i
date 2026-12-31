@@ -3,11 +3,11 @@ package where
 import (
 	"fmt"
 
-	"github.com/jscheier/where-am-i/internal/geo"
-	"github.com/jscheier/where-am-i/internal/geom"
-	"github.com/jscheier/where-am-i/internal/mvt"
-	"github.com/jscheier/where-am-i/internal/overture"
-	"github.com/jscheier/where-am-i/internal/pmtiles"
+	"github.com/jasonbot/where-am-i/internal/geo"
+	"github.com/jasonbot/where-am-i/internal/geom"
+	"github.com/jasonbot/where-am-i/internal/mvt"
+	"github.com/jasonbot/where-am-i/internal/overture"
+	"github.com/jasonbot/where-am-i/internal/pmtiles"
 	"github.com/parquet-go/parquet-go"
 )
 

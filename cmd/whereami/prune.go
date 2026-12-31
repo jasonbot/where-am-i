@@ -4,7 +4,7 @@ import (
 	"flag"
 	"fmt"
 
-	"github.com/jscheier/where-am-i/internal/overture"
+	"github.com/jasonbot/where-am-i/internal/overture"
 )
 
 func runPrune(args []string) error {

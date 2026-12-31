@@ -3,7 +3,7 @@ package overture
 import (
 	"fmt"
 
-	"github.com/jscheier/where-am-i/internal/geo"
+	"github.com/jasonbot/where-am-i/internal/geo"
 	"github.com/parquet-go/parquet-go"
 )
 

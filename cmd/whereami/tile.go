@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/jscheier/where-am-i/internal/mvt"
-	"github.com/jscheier/where-am-i/internal/overture"
-	"github.com/jscheier/where-am-i/internal/pmtiles"
-	"github.com/jscheier/where-am-i/internal/where"
+	"github.com/jasonbot/where-am-i/internal/mvt"
+	"github.com/jasonbot/where-am-i/internal/overture"
+	"github.com/jasonbot/where-am-i/internal/pmtiles"
+	"github.com/jasonbot/where-am-i/internal/where"
 )
 
 // runTile dumps what a theme's PMTiles archive holds for one point, zoom by

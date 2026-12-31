@@ -10,9 +10,9 @@ import (
 	"os/signal"
 	"time"
 
-	"github.com/jscheier/where-am-i/internal/api"
-	"github.com/jscheier/where-am-i/internal/overture"
-	"github.com/jscheier/where-am-i/internal/where"
+	"github.com/jasonbot/where-am-i/internal/api"
+	"github.com/jasonbot/where-am-i/internal/overture"
+	"github.com/jasonbot/where-am-i/internal/where"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

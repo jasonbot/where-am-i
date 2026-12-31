@@ -1,6 +1,6 @@
 package where
 
-import "github.com/jscheier/where-am-i/internal/overture"
+import "github.com/jasonbot/where-am-i/internal/overture"
 
 // DefaultByteBudget is how many bytes one query may pull from the network
 // before it stops early and says so.

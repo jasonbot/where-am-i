@@ -5,9 +5,9 @@ import (
 	"math"
 	"sync"
 
-	"github.com/jscheier/where-am-i/internal/geo"
-	"github.com/jscheier/where-am-i/internal/mvt"
-	"github.com/jscheier/where-am-i/internal/pmtiles"
+	"github.com/jasonbot/where-am-i/internal/geo"
+	"github.com/jasonbot/where-am-i/internal/mvt"
+	"github.com/jasonbot/where-am-i/internal/pmtiles"
 )
 
 // PolyFeature is one decoded polygon feature from a tile, in lon/lat.

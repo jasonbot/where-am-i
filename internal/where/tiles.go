@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/jscheier/where-am-i/internal/geo"
-	"github.com/jscheier/where-am-i/internal/mvt"
+	"github.com/jasonbot/where-am-i/internal/geo"
+	"github.com/jasonbot/where-am-i/internal/mvt"
 )
 
 // tileRange returns the tiles at a zoom that intersect a rect, in row-major

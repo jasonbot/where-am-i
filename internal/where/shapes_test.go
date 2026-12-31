@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jscheier/where-am-i/internal/api"
-	"github.com/jscheier/where-am-i/internal/geo"
+	"github.com/jasonbot/where-am-i/internal/api"
+	"github.com/jasonbot/where-am-i/internal/geo"
 )
 
 const square = `{"type":"Polygon","coordinates":[[[-122.15,37.73],[-122.14,37.73],[-122.14,37.74],[-122.15,37.74],[-122.15,37.73]]]}`

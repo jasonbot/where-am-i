@@ -1,4 +1,4 @@
-module github.com/jscheier/where-am-i
+module github.com/jasonbot/where-am-i
 
 go 1.27
 

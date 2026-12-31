@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/jscheier/where-am-i/internal/overture"
+	"github.com/jasonbot/where-am-i/internal/overture"
 )
 
 // Opt-in: WHEREAMI_PMTILES=<url> WHEREAMI_REF=/tmp/z0.tile go test ./internal/pmtiles -run Remote -v

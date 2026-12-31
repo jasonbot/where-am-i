@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/jscheier/where-am-i/internal/geo"
-	"github.com/jscheier/where-am-i/internal/overture"
+	"github.com/jasonbot/where-am-i/internal/geo"
+	"github.com/jasonbot/where-am-i/internal/overture"
 )
 
 // The on-demand router. A bbox up front is a guess: too small and there is no

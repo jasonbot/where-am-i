@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/jscheier/where-am-i/internal/geom"
+	"github.com/jasonbot/where-am-i/internal/geom"
 )
 
 // Isochrones: everything reachable from a point within a time budget. The router

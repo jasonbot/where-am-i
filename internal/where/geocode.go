@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/jscheier/where-am-i/internal/api"
-	"github.com/jscheier/where-am-i/internal/geo"
+	"github.com/jasonbot/where-am-i/internal/api"
+	"github.com/jasonbot/where-am-i/internal/geo"
 )
 
 // Geocode resolves a place name or address. Two sources answer it: the division

@@ -3,7 +3,7 @@ package where
 import (
 	"testing"
 
-	"github.com/jscheier/where-am-i/internal/api"
+	"github.com/jasonbot/where-am-i/internal/api"
 	"github.com/parquet-go/parquet-go"
 )
 

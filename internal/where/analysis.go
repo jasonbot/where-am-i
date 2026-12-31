@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/jscheier/where-am-i/internal/api"
-	"github.com/jscheier/where-am-i/internal/geom"
+	"github.com/jasonbot/where-am-i/internal/api"
+	"github.com/jasonbot/where-am-i/internal/geom"
 )
 
 // shape resolves one side of a geometry request: an inline GeoJSON geometry, a

@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jscheier/where-am-i/internal/api"
-	"github.com/jscheier/where-am-i/internal/geo"
-	"github.com/jscheier/where-am-i/internal/overture"
-	"github.com/jscheier/where-am-i/internal/where"
+	"github.com/jasonbot/where-am-i/internal/api"
+	"github.com/jasonbot/where-am-i/internal/geo"
+	"github.com/jasonbot/where-am-i/internal/overture"
+	"github.com/jasonbot/where-am-i/internal/where"
 	"github.com/parquet-go/parquet-go"
 )
 
