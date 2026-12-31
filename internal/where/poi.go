@@ -135,6 +135,9 @@ func (s *Service) POI(ctx context.Context, req api.POIRequest) (api.POIResult, e
 				if !matchesCategory(req.Categories, basic, primary, hierarchy) {
 					return
 				}
+				if req.Name != "" && !strings.Contains(normalizeName(str(v[idx["names.primary"]])), normalizeName(req.Name)) {
+					return
+				}
 				status := str(v[idx["operating_status"]])
 				if req.OpenOnly && status != "" && status != "open" {
 					return

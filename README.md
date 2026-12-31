@@ -3,8 +3,8 @@
 Answer "where am I?" from [Overture Maps](https://overturemaps.org) data, exposed
 as a REST service and as a stdio MCP server. Plan: [PLAN.md](PLAN.md).
 
-Status: `whoami` and `poi` work. Reverse geocode and geocode are next, then the
-REST and MCP transports.
+Status: all four operations work (whoami, reverse geocode, geocode, POI) and are
+served over both REST and stdio MCP.
 
 ## The one interesting bit
 
@@ -44,47 +44,92 @@ block cache matters more than the block size.
 Result of that query (3 750 places within 500 m): Roseland Theater 21 m, St.
 Andre Bessette Catholic Church 10 m, Camper 4 m — real data, real coordinates.
 
+## Three references, end to end
+
+Everything below runs against these three places.
+
+**South Redlands, Redlands, California** (34.0366, -117.2038)
+
+```sh
+$ ./whereami whoami -lat 34.0366 -lon -117.2038
+Redlands, San Bernardino County, California, United States
+  in   country   United States            in   county  San Bernardino County
+  in   region    California               in   locality Redlands
+  near microhood Smiley Heights  1255.8 m
+```
+
+South Redlands is a real neighbourhood but not an Overture division — the city,
+county and state are, and the nearest named subdivision is Smiley Heights. The
+label says what is *proven* (polygon containment) rather than guessing.
+
+**Koolfi Creamery, 599 MacArthur Blvd, San Leandro, California** (POI)
+
+```sh
+$ ./whereami poi -lat 37.72 -lon -122.15 -radius 20000 -name koolfi -detail
+1 places within 20000 m of 37.72000,-122.15000 named like "koolfi":
+     2120 m  Koolfi Creamery And Cafe   ice_cream_shop   599 MacArthur Blvd
+
+$ ./whereami whoami -lat 37.738478 -lon -122.144079
+San Leandro, Alameda County, California, United States
+
+$ ./whereami reverse -lat 37.738478 -lon -122.144079 -radius 120
+599 MACARTHUR BL
+  nearest address 4 m
+  in country United States / California / Alameda County / San Leandro
+```
+
+The POI lands at 37.738478,-122.144079; whoami puts it in San Leandro; reverse
+geocoding at that point returns the very address the shop is at, 4 m away.
+
+**Kuthuparamba, Kerala, India** (municipality)
+
+```sh
+$ ./whereami geocode -q Kuthuparamba
+1 hits for "Kuthuparamba":
+  0.50  admin  Koothuparamba, IN   11.82979,75.56531
+
+$ ./whereami whoami -lat 11.82979 -lon 75.56531
+Kannur, Kerala, India
+  in   country  India      in   county Kannur
+  in   region   Kerala     near locality Koothuparamba 1.5 m
+```
+
+Overture spells it *Koothuparamba*; the query still resolves because the name
+index falls back to a small spelling correction. The town's own area polygon is
+not in the tile, so the label stops at Kannur and the town is reported as 1.5 m
+away — again, only what the data proves.
+
 ## where am I?
 
 ```sh
-$ ./whereami whoami -lat 45.5231 -lon -122.6765 -polygons
+$ ./whereami whoami -lat 45.5231 -lon -122.6765
 Old Town, Portland, Multnomah County, Oregon, United States
-  fix 45.52310,-122.67650  release 2026-12-16.0
-  in   country       United States                          0.0 m
-  in   region        Oregon                                 0.0 m
-  in   county        Multnomah County                       0.0 m
-  in   locality      Portland                               0.0 m
-  in   macrohood     Old Town                               0.0 m
-  near neighborhood  Chinatown                            274.7 m
-  near microhood     Ankeny Square                        179.5 m
+  in   country       United States          in   locality  Portland
+  in   region        Oregon                 in   macrohood Old Town
+  in   county        Multnomah County       near neighborhood Chinatown 274.4 m
 ```
 
-Two passes, because they answer different questions:
+Both passes now come from the same PMTiles tiles, so whoami is one small archive
+read:
 
-1. **Points** (`internal/where/whoami.go`, parquet). The `divisions` theme puts a
-   representative point on every division, so one pruned row group (22 337 rows,
-   1 of 256) names the nearest locality/neighbourhood/microhood and how far away
-   each is. Cheap, works anywhere in the world, says "near", never "in".
-2. **Containment** (`internal/where/containment.go`, PMTiles). Real point-in-polygon
-   against `divisions.pmtiles`: the fix's z12 tile is **140 KB** and carries the
-   polygons of the neighbourhoods, the city, the county, the state and the
-   country. That is what turns "Chinatown is 275 m away" into "you are in Old
-   Town", and it costs one GET instead of the 68 MB the `division_area` parquet
-   row groups wanted for the same answer.
+1. **Points** (`internal/where/tiles.go`): the tile's `division` layer carries
+   the representative point of every division, at z12 (neighbourhoods) and z10
+   (localities, counties, regions). 64 points within 5 km of downtown Portland.
+2. **Containment** (`internal/where/containment.go`): the same tile's
+   `division_area` layer is point-in-polygon tested, which turns "Chinatown is
+   275 m away" into "you are in Old Town".
 
-Measured on this machine, Portland:
+Measured (Portland, cold cache, fresh block cache):
 
 | | GETs | bytes | time |
 |---|---|---|---|
-| whoami, points only, cold | 7 | 6.8 MB | 4.2 s |
-| whoami, points only, warm | 0 | 0 | 250 ms |
-| whoami with polygons, cold | 8 | 7.9 MB | 5.5 s |
-| whoami with polygons, warm | 0 | 0 | 320 ms |
+| whoami, cold | 7 | 0.92 MB | 0.7–0.8 s |
+| whoami, warm | 0 | 0 | 100 ms |
 
-Almost all of the cold cost is the ~5 MB parquet footer for the points pass.
-Since a PMTiles z12 tile already carries the division points as well, the next
-optimisation is to drop the parquet pass from this path entirely — that should
-make whoami one ~150 KB request, cold.
+Before this refactor the same query read a 5 MB parquet footer from the 586 MB
+divisions file: 7.9 MB and 5.5 s. Two disk-cache-friendly details made the
+difference: the archive is read with 128 KiB blocks (tile reads are small and
+scattered), and the block cache is keyed by block size.
 
 ### PMTiles notes (they cost me two bugs)
 
@@ -154,13 +199,75 @@ for POI.
 ./whereami tile -scan 2     # which tile id holds which part of the world
 ```
 
+## Reverse geocode
+
+Nearest address points from the `addresses` theme, pruned to the row groups
+that cover the radius, plus the administrative chain so the answer reads in
+context. Radius is capped at 2 km; "no address within the radius" is a valid,
+explicit answer.
+
+## Geocode
+
+Two sources, because they answer different questions:
+
+- **Place names** come from the division name index: 3 581 312 country/region/
+  county/locality divisions from the `division` theme, sorted by normalized
+  name. Exact, then prefix, then substring, then a spelling correction of one or
+  two edits for single-word queries (`Kuthuparamba` → `Koothuparamba`).
+  Built once with `./whereami index`: 1 m 10 s, 378 MB on disk, resumable per
+  row group (each row group's entries are cached as a part file, so an
+  interrupted build continues instead of restarting).
+- **Street addresses** come from the `addresses` theme and need a focus point,
+  because 477 M addresses cannot be searched by name globally: pass the fix
+  neighbourhood (`-lat/-lon`) and the radius.
+
+## REST and MCP
+
+```sh
+$ ./whereami serve -addr :8787
+$ curl 'localhost:8787/v1/whoami?lat=34.0366&lon=-117.2038'
+$ curl 'localhost:8787/v1/reverse?lat=37.738478&lon=-122.144079'
+$ curl 'localhost:8787/v1/geocode?q=Kuthuparamba'
+$ curl 'localhost:8787/v1/poi?lat=37.738478&lon=-122.144079&radius_m=300&name=koolfi'
+$ curl -X POST localhost:8787/v1/poi -d '{"polygon":{...},"categories":["cafe"]}'
+```
+
+| REST | MCP tool |
+|---|---|
+| `GET /v1/whoami` | `where_am_i` |
+| `GET /v1/reverse` | `reverse_geocode` |
+| `GET /v1/geocode` | `geocode` |
+| `GET/POST /v1/poi` | `poi_search` |
+
+The MCP server is stdio, so stdout carries JSON-RPC only and every diagnostic
+goes to stderr:
+
+```json
+{"mcpServers": {"whereami": {"command": "whereami", "args": ["mcp"]}}}
+```
+
+Tool inputs are flattened scalars (an LLM fills in `lat`/`lon` better than a
+nested point), each tool returns a one-line text summary plus the full
+structured result, and errors come back as `isError` results rather than
+protocol errors.
+
 ## Try it
 
 ```sh
 go build -o whereami ./cmd/whereami
 
-# the administrative chain around a fix
-./whereami whoami -lat 45.5231 -lon -122.6765 -polygons
+# one-off: build the division name index (geocode by place name needs it)
+./whereami index
+
+# the four operations
+./whereami whoami  -lat 34.0366 -lon -117.2038
+./whereami reverse -lat 37.738478 -lon -122.144079 -radius 120
+./whereami geocode -q Kuthuparamba
+./whereami poi     -lat 37.738478 -lon -122.144079 -radius 300 -name koolfi
+
+# the same thing as a service
+./whereami serve -addr :8787
+./whereami mcp
 
 # time one point-radius POI query, cold then warm, over the block cache
 ./whereami bench -lat 45.5231 -lon -122.6765 -radius 500 -category cafe

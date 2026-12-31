@@ -288,9 +288,14 @@ Dependencies (all pure Go, no CGO):
    300 m warm 270 ms / 0 GET, 300 m cold 8.1 MB, 5 km cold 12.6 MB over 7 row
    groups. `places.pmtiles` needs no visit: its tiles exist only at z14 and one
    is 4.97 MB, against 3.15 MB for a pruned parquet row group.
-4. **reverse + geocode (1.5 days).** Nearest-address, address parser, name index.
-5. **Transports + docs (½ day).** REST, MCP stdio, `whereami mcp` in a client
-   config, README with the four examples.
+4. **reverse + geocode — done.** Nearest address from pruned address row groups
+   plus the admin chain; place names from a built-once division name index
+   (3.58 M entries, 378 MB, 70 s, resumable), with exact → prefix → substring →
+   small-edit-distance ranking, and street addresses matched against the
+   address theme inside a focus radius.
+5. **Transports — done.** `whereami serve` (net/http, one route per tool) and
+   `whereami mcp` (official Go SDK, stdio), both over the same four operations
+   and the same request/response types, so they cannot drift.
 6. **Hardening.** Golden tests against a fixed bbox (opt-in `-tags network`),
    cache GC, metrics (GETs, bytes, p95), rate limits.
 

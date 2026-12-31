@@ -207,7 +207,11 @@ func (a *pmtilesArchive) open() error {
 	if err != nil {
 		return err
 	}
-	at, size, err := a.svc.Fetch.Reader(url)
+	f := a.svc.Fetch
+	if a.svc.ArchiveFetch != nil {
+		f = a.svc.ArchiveFetch
+	}
+	at, size, err := f.Reader(url)
 	if err != nil {
 		return err
 	}

@@ -20,6 +20,7 @@ func runPOI(args []string) error {
 	radius := fs.Float64("radius", 300, "radius in meters (ignored with -polygon)")
 	polyFile := fs.String("polygon", "", "GeoJSON Polygon or MultiPolygon file to search instead of a radius")
 	categories := fs.String("category", "", "comma-separated categories, e.g. restaurant,cafe")
+	name := fs.String("name", "", "only places whose name contains this text")
 	limit := fs.Int("limit", 10, "results to print")
 	openOnly := fs.Bool("open", false, "only places whose operating_status is open")
 	minConf := fs.Float64("min-conf", 0, "minimum confidence")
@@ -39,6 +40,7 @@ func runPOI(args []string) error {
 		OpenOnly:      *openOnly,
 		MinConfidence: *minConf,
 		Detail:        *detail,
+		Name:          *name,
 	}
 	if *categories != "" {
 		req.Categories = splitCommas(*categories)
@@ -81,6 +83,9 @@ func runPOI(args []string) error {
 	}
 	if len(req.Categories) > 0 {
 		fmt.Printf(" matching %v", req.Categories)
+	}
+	if req.Name != "" {
+		fmt.Printf(" named like %q", req.Name)
 	}
 	fmt.Println(":")
 	for _, p := range res.Items {

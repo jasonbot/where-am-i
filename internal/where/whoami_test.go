@@ -47,8 +47,10 @@ func TestAssemblePutsContainmentFirstAndLabelsFinest(t *testing.T) {
 	if want := "Old Town, Portland, Oregon, United States"; res.Label != want {
 		t.Fatalf("label = %q, want %q", res.Label, want)
 	}
-	if len(res.Nearby) != 3 {
-		t.Fatalf("nearby = %d", len(res.Nearby))
+	// Nearby is the near half of the chain: Chinatown and Ankeny Square. Portland
+	// and Old Town are contained, so they are not "nearby".
+	if len(res.Nearby) != 2 {
+		t.Fatalf("nearby = %d (%+v)", len(res.Nearby), res.Nearby)
 	}
 	if res.Nearby[0].Name != "Ankeny Square" {
 		t.Fatalf("nearby[0] = %+v", res.Nearby[0])

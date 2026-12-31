@@ -18,17 +18,24 @@ import (
 type Service struct {
 	Cat   *overture.Catalog
 	Fetch *overture.Fetcher
+	// ArchiveFetch, when set, serves PMTiles. Tile reads are small and
+	// scattered, so a smaller block size than parquet wants pays off.
+	ArchiveFetch *overture.Fetcher
 
 	// MaxRowGroups caps how many row groups one file may contribute to a query.
 	MaxRowGroups int
-	// Polygons turns on the PMTiles containment pass: a few kilobytes, and it
-	// turns "nearest" into "inside".
-	Polygons bool
 	// Debug, when set, receives one line per phase.
 	Debug func(format string, args ...any)
 
+	// IndexDir holds the division name index, if one has been built.
+	IndexDir string
+
 	archerMu sync.Mutex
 	archers  map[string]*pmtilesArchive
+	idxMu    sync.Mutex
+	idx      *NameIndex
+	idxErr   error
+	idxTried bool
 }
 
 // subtype order, biggest first.
@@ -57,6 +64,27 @@ type div struct {
 	area     float64 // bounding-box area, for telling overlapping divisions apart
 	in       bool    // the point is inside this feature (containment pass only)
 	land     bool    // land rather than maritime geometry
+}
+
+// nameIndex loads the division name index on first use.
+func (s *Service) nameIndex() (*NameIndex, error) {
+	s.idxMu.Lock()
+	defer s.idxMu.Unlock()
+	if s.idxTried {
+		return s.idx, s.idxErr
+	}
+	s.idxTried = true
+	if s.IndexDir == "" {
+		s.idxErr = fmt.Errorf("where: no name index (run `whereami index`)")
+		return nil, s.idxErr
+	}
+	rel, err := s.Cat.Latest()
+	if err != nil {
+		s.idxErr = err
+		return nil, err
+	}
+	s.idx, s.idxErr = LoadNameIndex(IndexPath(s.IndexDir, rel))
+	return s.idx, s.idxErr
 }
 
 func (s *Service) debugf(format string, args ...any) {
@@ -88,80 +116,17 @@ func (s *Service) WhoAmI(ctx context.Context, req api.WhoAmIRequest) (api.WhoAmI
 	if err != nil {
 		return api.WhoAmIResult{}, err
 	}
-	pts, err := s.divisionPoints(rect, lon, lat, near)
+	pts, err := s.divisionsFromTiles(rect, lon, lat, near)
 	if err != nil {
 		return api.WhoAmIResult{}, err
 	}
-	var contained []div
-	if s.Polygons {
-		contained, err = s.containmentPMTiles(lon, lat)
-		if err != nil {
-			return api.WhoAmIResult{}, err
-		}
+	contained, err := s.containmentPMTiles(lon, lat)
+	if err != nil {
+		return api.WhoAmIResult{}, err
 	}
 	res := assemble(pts, contained, near)
 	res.Release = rel
 	return res, nil
-}
-
-// divisionPoints scans the divisions theme for point features near the fix.
-// Polygons are not needed: each division carries a representative point, and
-// that is enough to name the place and to say how far away it is.
-func (s *Service) divisionPoints(rect geo.Rect, lon, lat, near float64) ([]div, error) {
-	items, err := s.Cat.Items("divisions", "division")
-	if err != nil {
-		return nil, err
-	}
-	var out []div
-	for _, it := range items {
-		if !it.BBox.Intersects(rect) {
-			continue
-		}
-		at, size, err := s.Fetch.Reader(it.URL)
-		if err != nil {
-			return nil, err
-		}
-		d, err := overture.OpenDataset(at, size, it)
-		if err != nil {
-			return nil, err
-		}
-		proj, err := d.Project("id", "subtype", "names.primary", "country", "geometry")
-		if err != nil {
-			return nil, err
-		}
-		geomCol := proj.Paths[len(proj.Paths)-1] // "geometry"
-		sel := d.Select(rect, s.maxRG())
-		s.debugf("division points: %d/%d row groups", len(sel), len(d.RGs))
-		for _, rgIdx := range sel {
-			rows := 0
-			err := overture.Scan(d.RowGroup(rgIdx), proj, func(v []parquet.Value) {
-				rows++
-				plon, plat, ok := geo.ParseWKBPoint(v[4].ByteArray())
-				if !ok {
-					return
-				}
-				dist := geo.DistanceM(lon, lat, plon, plat)
-				if dist > near {
-					return
-				}
-				out = append(out, div{
-					id:       v[0].String(),
-					subtype:  v[1].String(),
-					name:     v[2].String(),
-					country:  str(v[3]),
-					lon:      plon,
-					lat:      plat,
-					distance: dist,
-				})
-			})
-			if err != nil {
-				return nil, err
-			}
-			_ = geomCol
-			s.debugf("  row group %d: %d rows", rgIdx, rows)
-		}
-	}
-	return out, nil
 }
 
 // assemble merges the two passes into one ordered answer.
@@ -255,26 +220,20 @@ func assemble(pts, contained []div, near float64) api.WhoAmIResult {
 	}
 	res.Label = joinComma(dedup)
 
-	// Nearby: the closest finer-grained places that do not contain the fix.
-	var nearby []div
-	for _, d := range pts {
-		if d.in {
+	// Nearby is the other half of the answer: the chain says what the fix is
+	// inside, this says which named places are close but not containing it.
+	for _, d := range chain {
+		if d.Contains {
 			continue
 		}
-		switch d.subtype {
+		switch d.Subtype {
 		case "neighborhood", "microhood", "macrohood", "locality":
-			nearby = append(nearby, d)
+			res.Nearby = append(res.Nearby, d)
 		}
 	}
-	sort.Slice(nearby, func(i, j int) bool { return nearby[i].distance < nearby[j].distance })
-	for i, d := range nearby {
-		if i == 3 {
-			break
-		}
-		res.Nearby = append(res.Nearby, api.Division{
-			Subtype: d.subtype, Name: d.name, DivisionID: d.id,
-			AdminLevel: rankOf(d.subtype), DistanceM: round1(d.distance), Contains: false,
-		})
+	sort.Slice(res.Nearby, func(i, j int) bool { return res.Nearby[i].DistanceM < res.Nearby[j].DistanceM })
+	if len(res.Nearby) > 3 {
+		res.Nearby = res.Nearby[:3]
 	}
 	return res
 }

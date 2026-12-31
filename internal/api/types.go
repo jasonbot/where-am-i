@@ -105,6 +105,9 @@ type POIRequest struct {
 	// Detail reads the contact and address columns, which roughly triples the
 	// bytes a query costs. Off by default.
 	Detail bool `json:"detail,omitempty" jsonschema:"also return address, website and phone"`
+	// Name filters places by a case-insensitive substring of their name, which
+	// is how you find one known business in an area.
+	Name string `json:"name,omitempty" jsonschema:"only places whose name contains this text, e.g. Koolfi"`
 }
 
 // POIHit is one place.
@@ -116,7 +119,7 @@ type POIHit struct {
 	Website         string   `json:"website,omitempty"`
 	Phone           string   `json:"phone,omitempty"`
 	Point           Point    `json:"point"`
-	DistanceM       float64  `json:"distance_m,omitempty"`
+	DistanceM       float64  `json:"distance_m"` // 0 when searching a polygon
 	Confidence      float64  `json:"confidence,omitempty"`
 	OperatingStatus string   `json:"operating_status,omitempty"`
 	GERS            string   `json:"gers_id"`

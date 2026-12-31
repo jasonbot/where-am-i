@@ -33,6 +33,16 @@ func main() {
 		err = runBench(os.Args[2:])
 	case "info":
 		err = runInfo(os.Args[2:])
+	case "serve":
+		err = runServe(os.Args[2:])
+	case "mcp":
+		err = runMCP(os.Args[2:])
+	case "reverse":
+		err = runReverse(os.Args[2:])
+	case "geocode":
+		err = runGeocode(os.Args[2:])
+	case "index":
+		err = runIndex(os.Args[2:])
 	case "poi":
 		err = runPOI(os.Args[2:])
 	case "tile":
@@ -60,6 +70,11 @@ func usage() {
 commands:
   whoami   report the administrative chain around a fix
   poi      search places by radius or polygon, filtered by category
+  reverse  nearest addresses plus the admin chain for a fix
+  geocode  resolve a place name or address
+  index    build the division name index (one pass over the divisions theme)
+  serve    REST server on /v1/whoami, /v1/reverse, /v1/geocode, /v1/poi
+  mcp      MCP server over stdio (tools: where_am_i, reverse_geocode, geocode, poi_search)
   bench    time one point-radius POI query end to end (cold, then warm)
   info     list parquet parts for a theme/type and their extents
   tile     dump a theme's PMTiles tile for a point, zoom by zoom
@@ -242,7 +257,6 @@ func runWhoAmI(args []string) error {
 	lat := fs.Float64("lat", 45.5231, "point latitude")
 	lon := fs.Float64("lon", -122.6765, "point longitude")
 	near := fs.Float64("near", 5000, "how far to look for nearby places, meters")
-	polygons := fs.Bool("polygons", false, "add the division_area containment pass (authoritative, much more data)")
 	debug := fs.Bool("debug", false, "print one line per phase")
 	release := fs.String("release", "", "pin an Overture release (default: latest)")
 	block := fs.Int64("block", 1<<20, "fetch block size in bytes")
@@ -250,13 +264,15 @@ func runWhoAmI(args []string) error {
 	_ = fs.Parse(args)
 
 	f := overture.NewFetcher(overture.FetchOptions{BlockSize: *block, Dir: *disk})
+	af := overture.NewFetcher(overture.FetchOptions{BlockSize: 128 << 10, Dir: *disk})
 	cat := newCatalog(*release)
-	svc := &where.Service{Cat: cat, Fetch: f, Polygons: *polygons}
+	svc := &where.Service{Cat: cat, Fetch: f, ArchiveFetch: af}
 	if *debug {
 		svc.Debug = func(format string, a ...any) { fmt.Fprintf(os.Stderr, "  · "+format+"\n", a...) }
 	}
 
 	f.ResetStats()
+	af.ResetStats()
 	t0 := time.Now()
 	res, err := svc.WhoAmI(context.Background(), api.WhoAmIRequest{
 		Point: api.Point{Lon: *lon, Lat: *lat}, NearRadiusM: *near,
@@ -265,7 +281,7 @@ func runWhoAmI(args []string) error {
 		return err
 	}
 	elapsed := time.Since(t0)
-	st := f.Stats()
+	st := addStats(f.Stats(), af.Stats())
 
 	fmt.Printf("%s\n", res.Label)
 	fmt.Printf("  fix %.5f,%.5f  release %s\n", *lat, *lon, res.Release)
@@ -275,9 +291,6 @@ func runWhoAmI(args []string) error {
 			kind = "in  "
 		}
 		fmt.Printf("  %s %-13s %-34s %7.1f m  %s\n", kind, d.Subtype, trunc(d.Name, 34), d.DistanceM, shortID(d.DivisionID))
-	}
-	for _, d := range res.Nearby {
-		fmt.Printf("  --- %-13s %-34s %7.1f m\n", d.Subtype, trunc(d.Name, 34), d.DistanceM)
 	}
 	fmt.Printf("  %d GET %5.2f MB %6.0f ms\n", st.Gets, float64(st.Bytes)/1e6, ms(elapsed))
 	return nil
@@ -306,6 +319,16 @@ func runInfo(args []string) error {
 }
 
 func ms(d time.Duration) float64 { return float64(d) / 1e6 }
+
+// addStats sums two fetchers' counters, since a query may use both the parquet
+// and the PMTiles fetcher.
+func addStats(a, b overture.Stats) overture.Stats {
+	return overture.Stats{
+		Gets: a.Gets + b.Gets, Bytes: a.Bytes + b.Bytes,
+		MemHits: a.MemHits + b.MemHits, DiskHits: a.DiskHits + b.DiskHits,
+		BlockSize: a.BlockSize,
+	}
+}
 
 func shortID(id string) string {
 	if len(id) > 13 {
