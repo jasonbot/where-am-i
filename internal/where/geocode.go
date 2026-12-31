@@ -31,14 +31,15 @@ func (s *Service) Geocode(ctx context.Context, req api.GeocodeRequest) (api.Geoc
 	// Division names: fast, worldwide, no scope needed.
 	if idx, err := s.nameIndex(); err == nil {
 		for _, e := range idx.Lookup(q, limit) {
-			label := e.name
-			if e.country != "" {
-				label += ", " + e.country
+			name, country := idx.Name(e), idx.Country(e)
+			label := name
+			if country != "" {
+				label += ", " + country
 			}
 			res.Hits = append(res.Hits, api.GeocodeHit{
 				Label: label, Point: api.Point{Lon: e.lon, Lat: e.lat},
-				Score: scoreName(q, e.norm), Scope: "admin", GERS: e.id,
-				Components: map[string]string{"subtype": e.subtype, "country": e.country},
+				Score: scoreName(q, idx.Norm(e)), Scope: "admin", GERS: idx.ID(e),
+				Components: map[string]string{"subtype": idx.Subtype(e), "country": country},
 			})
 		}
 	}

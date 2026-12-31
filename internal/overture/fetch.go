@@ -22,6 +22,7 @@ type FetchOptions struct {
 	Client      *http.Client // nil: a 60s-timeout default
 	BlockSize   int64        // cached granularity, default 1 MiB
 	MaxInflight int          // concurrent GETs per reader, default 6
+	MaxGlobal   int          // concurrent GETs across the whole fetcher, default 16
 	MemBytes    int64        // in-memory block cache budget, default 256 MiB
 	Dir         string       // optional on-disk block cache
 	Retries     int          // retries per GET, default 2
@@ -36,6 +37,9 @@ func (o FetchOptions) withDefaults() FetchOptions {
 	}
 	if o.MaxInflight <= 0 {
 		o.MaxInflight = 6
+	}
+	if o.MaxGlobal <= 0 {
+		o.MaxGlobal = 16
 	}
 	if o.MemBytes <= 0 {
 		o.MemBytes = 256 << 20
@@ -57,6 +61,8 @@ type Fetcher struct {
 	lru    []blockKey // oldest first; small enough that a slice is fine
 	used   int64
 
+	global chan struct{} // caps concurrent GETs across every file
+
 	gets, bytes, cacheHits, diskHits int64 // atomic counters
 }
 
@@ -71,7 +77,13 @@ type cacheEntry struct {
 
 // NewFetcher returns a fetcher. It holds no network state until used.
 func NewFetcher(opt FetchOptions) *Fetcher {
-	return &Fetcher{opt: opt.withDefaults(), files: map[string]*remoteFile{}, blocks: map[blockKey]*cacheEntry{}}
+	opt = opt.withDefaults()
+	return &Fetcher{
+		opt:    opt,
+		files:  map[string]*remoteFile{},
+		blocks: map[blockKey]*cacheEntry{},
+		global: make(chan struct{}, opt.MaxGlobal),
+	}
 }
 
 // Stats reports cumulative fetch activity.
@@ -241,9 +253,11 @@ func (f *Fetcher) prefetchSpan(rf *remoteFile, first, last int64) error {
 		}
 		lo := runStart * bs
 		hi := min64(endExclusive*bs, rf.size) - 1
+		f.global <- struct{}{}
 		rf.sem <- struct{}{}
 		b, _, err := f.rangeGet(rf.url, lo, hi)
 		<-rf.sem
+		<-f.global
 		if err != nil {
 			return err
 		}
@@ -351,9 +365,11 @@ func (f *Fetcher) fetchBlock(rf *remoteFile, idx int64) ([]byte, error) {
 		if attempt > 0 {
 			time.Sleep(time.Duration(attempt) * 200 * time.Millisecond)
 		}
+		f.global <- struct{}{}
 		rf.sem <- struct{}{}
 		b, retry, err := f.rangeGet(rf.url, lo, hi)
 		<-rf.sem
+		<-f.global
 		if err == nil {
 			return b, nil
 		}
@@ -462,9 +478,11 @@ func (f *Fetcher) diskPut(url string, idx int64, data []byte) {
 		return
 	}
 	p := f.blockPath(url, idx)
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return
 	}
+	f.noteURL(dir, url)
 	tmp := p + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return

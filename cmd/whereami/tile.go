@@ -21,6 +21,7 @@ func runTile(args []string) error {
 	props := fs.Bool("props", false, "print the property keys of the first feature per layer")
 	names := fs.Bool("names", false, "print every feature name in each layer")
 	maxZoom := fs.Int("maxz", 13, "highest zoom to dump")
+	full := fs.Bool("full", false, "do not truncate property values")
 	scan := fs.Int("scan", 0, "dump every tile id at this zoom, with its first feature names")
 	atPoint := fs.String("at", "", "lat,lon to test containment on the dumped tile")
 	release := fs.String("release", "", "pin an Overture release")
@@ -145,7 +146,7 @@ func runTile(args []string) error {
 								vs = fmt.Sprint(v.I, v.F, v.B)
 							}
 						}
-						if len(vs) > 60 {
+						if len(vs) > 60 && !*full {
 							vs = vs[:60] + "…"
 						}
 						fmt.Printf("        %-22s %s\n", kp, vs)

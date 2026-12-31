@@ -43,6 +43,10 @@ func main() {
 		err = runGeocode(os.Args[2:])
 	case "index":
 		err = runIndex(os.Args[2:])
+	case "warm":
+		err = runWarm(os.Args[2:])
+	case "prune":
+		err = runPrune(os.Args[2:])
 	case "poi":
 		err = runPOI(os.Args[2:])
 	case "tile":
@@ -73,6 +77,8 @@ commands:
   reverse  nearest addresses plus the admin chain for a fix
   geocode  resolve a place name or address
   index    build the division name index (one pass over the divisions theme)
+  warm     pull a region's tiles and row groups so it works offline
+  prune    trim the block cache: other releases, then oldest blocks over the cap
   serve    REST server on /v1/whoami, /v1/reverse, /v1/geocode, /v1/poi
   mcp      MCP server over stdio (tools: where_am_i, reverse_geocode, geocode, poi_search)
   bench    time one point-radius POI query end to end (cold, then warm)
@@ -257,6 +263,7 @@ func runWhoAmI(args []string) error {
 	lat := fs.Float64("lat", 45.5231, "point latitude")
 	lon := fs.Float64("lon", -122.6765, "point longitude")
 	near := fs.Float64("near", 5000, "how far to look for nearby places, meters")
+	lang := fs.String("lang", "", "preferred name languages, e.g. ml or ml,en (Overture uses BCP-47 tags)")
 	debug := fs.Bool("debug", false, "print one line per phase")
 	release := fs.String("release", "", "pin an Overture release (default: latest)")
 	block := fs.Int64("block", 1<<20, "fetch block size in bytes")
@@ -275,7 +282,7 @@ func runWhoAmI(args []string) error {
 	af.ResetStats()
 	t0 := time.Now()
 	res, err := svc.WhoAmI(context.Background(), api.WhoAmIRequest{
-		Point: api.Point{Lon: *lon, Lat: *lat}, NearRadiusM: *near,
+		Point: api.Point{Lon: *lon, Lat: *lat}, NearRadiusM: *near, Lang: *lang,
 	})
 	if err != nil {
 		return err
@@ -284,13 +291,21 @@ func runWhoAmI(args []string) error {
 	st := addStats(f.Stats(), af.Stats())
 
 	fmt.Printf("%s\n", res.Label)
-	fmt.Printf("  fix %.5f,%.5f  release %s\n", *lat, *lon, res.Release)
+	fmt.Printf("  fix %.5f,%.5f  release %s", *lat, *lon, res.Release)
+	if res.Lang != "" {
+		fmt.Printf("  lang %s", res.Lang)
+	}
+	fmt.Println()
 	for _, d := range res.Divisions {
 		kind := "near"
 		if d.Contains {
 			kind = "in  "
 		}
-		fmt.Printf("  %s %-13s %-34s %7.1f m  %s\n", kind, d.Subtype, trunc(d.Name, 34), d.DistanceM, shortID(d.DivisionID))
+		lang := d.NameLang
+		if lang != "" {
+			lang = "[" + lang + "]"
+		}
+		fmt.Printf("  %s %-13s %-38s %7.1f m  %s\n", kind, d.Subtype, trunc(d.Name, 38), d.DistanceM, lang)
 	}
 	fmt.Printf("  %d GET %5.2f MB %6.0f ms\n", st.Gets, float64(st.Bytes)/1e6, ms(elapsed))
 	return nil

@@ -104,6 +104,7 @@ func (s *Service) Reverse(ctx context.Context, req api.ReverseRequest) (api.Reve
 
 // addressesIn scans the address row groups covering a rect.
 func (s *Service) addressesIn(rect geo.Rect, lon, lat, maxDist float64) ([]addr, error) {
+	budget := s.budget()
 	items, err := s.Cat.Items("addresses", "address")
 	if err != nil {
 		return nil, err
@@ -132,6 +133,10 @@ func (s *Service) addressesIn(rect geo.Rect, lon, lat, maxDist float64) ([]addr,
 		sel := d.Select(rect, s.maxRG())
 		s.debugf("addresses: %s %d/%d row groups", clip(it.ID, 8), len(sel), len(d.RGs))
 		for _, rgIdx := range sel {
+			if budget.over() {
+				s.debugf("addresses: byte budget spent, stopping")
+				return out, nil
+			}
 			err := overture.Scan(d.RowGroup(rgIdx), proj, func(v []parquet.Value) {
 				alon, alat, ok := geo.ParseWKBPoint(v[idx["geometry"]].ByteArray())
 				if !ok {

@@ -28,24 +28,27 @@ func TestIndexRoundTripAndLookup(t *testing.T) {
 	if len(hits) != 2 {
 		t.Fatalf("hits = %d", len(hits))
 	}
-	if hits[0].name != "Kuthuparamba" {
-		t.Fatalf("exact match not first: %+v", hits[0])
+	if idx.Name(hits[0]) != "Kuthuparamba" {
+		t.Fatalf("exact match not first: %+v", idx.Name(hits[0]))
 	}
 	if hits[0].lon != 75.56 || hits[0].lat != 11.83 {
 		t.Fatalf("coordinates lost: %+v", hits[0])
 	}
+	if idx.Release() != "test-1.0" || idx.Subtype(hits[0]) != "locality" || idx.Country(hits[0]) != "IN" {
+		t.Fatalf("record fields lost: release=%q subtype=%q country=%q", idx.Release(), idx.Subtype(hits[0]), idx.Country(hits[0]))
+	}
 
-	if got := idx.Lookup("kuthuparamba", 1); len(got) != 1 || got[0].id != "a" {
+	if got := idx.Lookup("kuthuparamba", 1); len(got) != 1 || idx.ID(got[0]) != "a" {
 		t.Fatalf("limit not honoured: %+v", got)
 	}
-	if got := idx.Lookup("leandro", 5); len(got) != 1 || got[0].id != "d" {
-		t.Fatalf("substring lookup = %+v", got)
+	if got := idx.Lookup("leandro", 5); len(got) != 1 || idx.ID(got[0]) != "d" {
+		t.Fatalf("substring lookup = %+v", idx.ID(got[0]))
 	}
 	if got := idx.Lookup("nowhere", 5); len(got) != 0 {
-		t.Fatalf("matched something that is not there: %+v", got)
+		t.Fatalf("matched something that is not there: %d", len(got))
 	}
 	if got := idx.Lookup("  ", 5); len(got) != 0 {
-		t.Fatalf("blank query returned %+v", got)
+		t.Fatalf("blank query returned %d", len(got))
 	}
 }
 

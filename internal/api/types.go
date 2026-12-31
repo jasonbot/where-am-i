@@ -70,8 +70,11 @@ type ReverseResult struct {
 
 // Division is one step of the administrative chain.
 type Division struct {
-	Subtype    string  `json:"subtype"` // country, region, county, localadmin, locality, macrohood, neighborhood
-	Name       string  `json:"name"`
+	Subtype string `json:"subtype"` // country, region, county, localadmin, locality, macrohood, neighborhood
+	Name    string `json:"name"`
+	// NameLang is the tag that produced Name, empty when only the primary name
+	// was available in the requested languages.
+	NameLang   string  `json:"name_lang,omitempty"`
 	DivisionID string  `json:"division_id"`
 	AdminLevel int     `json:"admin_level,omitempty"`
 	DistanceM  float64 `json:"distance_m"`
@@ -82,6 +85,10 @@ type Division struct {
 type WhoAmIRequest struct {
 	Point       Point   `json:"point"`
 	NearRadiusM float64 `json:"near_radius_m,omitempty" jsonschema:"how far to look for nearby neighbourhoods, default 5000"`
+	// Lang is a preference list of BCP-47-ish tags, e.g. "ml,en". Overture keys
+	// names by language with optional script/region ("ml", "zh-Hant", "pt-BR"),
+	// so "ml_IN" matches "ml" and "en_US" matches "en".
+	Lang string `json:"lang,omitempty" jsonschema:"preferred name languages, comma separated, e.g. ml,en"`
 }
 
 // WhoAmIResult is what the fix is inside, ordered country-first.
@@ -91,6 +98,8 @@ type WhoAmIResult struct {
 	Divisions []Division `json:"divisions"`
 	Nearby    []Division `json:"nearby,omitempty"`
 	Release   string     `json:"release"`
+	// Lang echoes the requested preference list.
+	Lang string `json:"lang,omitempty"`
 }
 
 // POIRequest is a radius or polygon search over places.

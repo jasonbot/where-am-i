@@ -19,7 +19,7 @@ func Handler(svc Service) http.Handler {
 		if !ok {
 			return
 		}
-		req := WhoAmIRequest{Point: p}
+		req := WhoAmIRequest{Point: p, Lang: r.URL.Query().Get("lang")}
 		if v := r.URL.Query().Get("near_radius_m"); v != "" {
 			req.NearRadiusM = atof(v)
 		}

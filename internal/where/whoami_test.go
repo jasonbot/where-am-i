@@ -18,7 +18,7 @@ func TestAssemblePutsContainmentFirstAndLabelsFinest(t *testing.T) {
 		{subtype: "locality", name: "Portland", in: true},
 		{subtype: "macrohood", name: "Old Town", in: true},
 	}
-	res := assemble(pts, contained, 5000)
+	res := assemble(pts, contained, 5000, nil)
 
 	if res.Country != "United States" {
 		t.Fatalf("country = %q", res.Country)
@@ -62,7 +62,7 @@ func TestAssembleWithoutPolygons(t *testing.T) {
 		{subtype: "locality", name: "Portland", distance: 364.6},
 		{subtype: "neighborhood", name: "Chinatown", distance: 274.7},
 	}
-	res := assemble(pts, nil, 5000)
+	res := assemble(pts, nil, 5000, nil)
 	if res.Label != "Chinatown, Portland" {
 		t.Fatalf("label = %q", res.Label)
 	}

@@ -73,6 +73,7 @@ func (s *Service) POI(ctx context.Context, req api.POIRequest) (api.POIResult, e
 	rect := area.BBox()
 	var hits []api.POIHit
 	var truncated bool
+	budget := s.budget()
 
 	for _, it := range items {
 		if !it.BBox.Intersects(rect) {
@@ -117,6 +118,10 @@ func (s *Service) POI(ctx context.Context, req api.POIRequest) (api.POIResult, e
 		aidx := proj.MultiIndex("addresses.list.element.freeform")
 
 		for _, rgIdx := range sel {
+			if budget.over() {
+				truncated = true
+				break
+			}
 			err := overture.ScanMulti(d.RowGroup(rgIdx), proj, func(v []parquet.Value, reps [][]parquet.Value) {
 				lon, lat, ok := geo.ParseWKBPoint(v[idx["geometry"]].ByteArray())
 				if !ok {

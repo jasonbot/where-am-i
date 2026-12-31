@@ -272,6 +272,31 @@ Dependencies (all pure Go, no CGO):
 - Two silent-corruption traps worth remembering: the PMTiles tile index is a
   **Hilbert** position (not z-order), and a block cache must key on block size.
 
+## 5b. Offline, eviction and locales
+
+- **`warm`** pulls a region: division tiles at the zooms whoami reads (widened to
+  the 5 km default look radius) plus the places and addresses row groups that
+  intersect it. After `warm -lat 37.738478 -lon -122.144079 -radius 1000`
+  (18.5 MB, 7.7 s), whoami, poi and reverse in that box all report **0 GETs**.
+- **`prune`** trims the block cache: first every directory belonging to a release
+  other than the pinned one, then oldest blocks until under a size cap
+  (`-max`, default 2048 MB). The real cache went 611 → 314 MB and a second run
+  is a no-op. Block directories carry a `.url` file so the reaper knows which
+  release they belong to.
+- **Budgets** — a per-query byte budget (32 MB default, `-budget`) stops a query
+  mid-scan and sets `truncated`, and the fetcher now has a global in-flight cap
+  (16) on top of the per-file one (6), so a burst of requests cannot open
+  unbounded GETs.
+- **Locales are in the data.** `names` carries per-language names keyed by
+  BCP-47-ish tags (`ml`, `zh-Hans`, `pt-BR`, `zh-Hant-HK`); `whoami -lang ml`
+  answers കണ്ണൂര്‍ ജില്ല, കേരളം, ഇന്ത്യ for Kuthuparamba. Every division reports
+  `name_lang` so callers see where it fell back.
+- **Name index** — mapped instead of read, and records hold offsets rather than
+  strings: a geocode used to peak at 1.04 GB RSS, now 588 MB, and a lookup takes
+  150 ms instead of 1 s. The remaining cost is the load pass touching every
+  page; the fix is a fixed-size record table in the file so the map can be
+  sliced instead of walked.
+
 ## 6. Milestones
 
 0. **Spike: done.** Verified range reads, release layout, row-group spatial

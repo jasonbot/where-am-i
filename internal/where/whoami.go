@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/jscheier/where-am-i/internal/api"
@@ -24,6 +25,8 @@ type Service struct {
 
 	// MaxRowGroups caps how many row groups one file may contribute to a query.
 	MaxRowGroups int
+	// ByteBudget caps how many bytes one query may pull. Zero uses the default.
+	ByteBudget int64
 	// Debug, when set, receives one line per phase.
 	Debug func(format string, args ...any)
 
@@ -60,6 +63,7 @@ type div struct {
 	country  string
 	lon      float64
 	lat      float64
+	names    string // raw Overture names object, localized on demand
 	distance float64
 	area     float64 // bounding-box area, for telling overlapping divisions apart
 	in       bool    // the point is inside this feature (containment pass only)
@@ -93,6 +97,15 @@ func (s *Service) debugf(format string, args ...any) {
 	}
 }
 
+// budget starts a per-query byte budget.
+func (s *Service) budget() *queryBudget {
+	limit := s.ByteBudget
+	if limit == 0 {
+		limit = DefaultByteBudget
+	}
+	return newQueryBudget(limit, s.Fetch, s.ArchiveFetch)
+}
+
 func (s *Service) maxRG() int {
 	if s.MaxRowGroups <= 0 {
 		return 4
@@ -116,6 +129,7 @@ func (s *Service) WhoAmI(ctx context.Context, req api.WhoAmIRequest) (api.WhoAmI
 	if err != nil {
 		return api.WhoAmIResult{}, err
 	}
+	langs := parseLanguages(req.Lang)
 	pts, err := s.divisionsFromTiles(rect, lon, lat, near)
 	if err != nil {
 		return api.WhoAmIResult{}, err
@@ -124,13 +138,14 @@ func (s *Service) WhoAmI(ctx context.Context, req api.WhoAmIRequest) (api.WhoAmI
 	if err != nil {
 		return api.WhoAmIResult{}, err
 	}
-	res := assemble(pts, contained, near)
+	res := assemble(pts, contained, near, langs)
 	res.Release = rel
+	res.Lang = strings.Join(langs, ",")
 	return res, nil
 }
 
 // assemble merges the two passes into one ordered answer.
-func assemble(pts, contained []div, near float64) api.WhoAmIResult {
+func assemble(pts, contained []div, near float64, langs []string) api.WhoAmIResult {
 	best := map[string]div{} // per subtype
 	put := func(d div) {
 		cur, ok := best[d.subtype]
@@ -172,8 +187,14 @@ func assemble(pts, contained []div, near float64) api.WhoAmIResult {
 		if d.in {
 			dist = 0 // "inside" is not a distance
 		}
+		name, nameLang := d.name, ""
+		if d.names != "" {
+			if n, l := localize(d.names, langs); n != "" {
+				name, nameLang = n, l
+			}
+		}
 		chain = append(chain, api.Division{
-			Subtype: d.subtype, Name: d.name, DivisionID: d.id,
+			Subtype: d.subtype, Name: name, NameLang: nameLang, DivisionID: d.id,
 			AdminLevel: rankOf(d.subtype), DistanceM: round1(dist), Contains: d.in,
 		})
 	}

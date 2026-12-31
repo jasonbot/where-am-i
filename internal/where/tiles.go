@@ -93,6 +93,7 @@ func (s *Service) divisionsFromTiles(rect geo.Rect, lon, lat, near float64) ([]d
 	if arch.maxZoom >= 10 && arch.maxZoom != 10 {
 		zooms = append(zooms, 10)
 	}
+	budget := s.budget()
 	seen := map[string]bool{}
 	var out []div
 	for _, z := range zooms {
@@ -101,6 +102,10 @@ func (s *Service) divisionsFromTiles(rect geo.Rect, lon, lat, near float64) ([]d
 			tiles = tileRange(z, geo.Around(lon, lat, 1000))
 		}
 		for _, t := range tiles {
+			if budget.over() {
+				s.debugf("whoami: byte budget spent after %d points", len(out))
+				return out, nil
+			}
 			raw, err := arch.tile(z, t[0], t[1])
 			if err != nil {
 				return nil, err
@@ -138,12 +143,13 @@ func (s *Service) divisionsFromTiles(rect geo.Rect, lon, lat, near float64) ([]d
 					name, _ := layer.Prop(f, "@name")
 					subtype, _ := layer.Prop(f, "subtype")
 					country, _ := layer.Prop(f, "country")
+					names, _ := layer.Prop(f, "names")
 					if id != "" {
 						seen[id] = true
 					}
 					out = append(out, div{
 						id: id, subtype: subtype, name: name, country: country,
-						lon: plon, lat: plat, distance: d,
+						lon: plon, lat: plat, distance: d, names: names,
 					})
 				}
 			}

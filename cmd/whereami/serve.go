@@ -33,9 +33,11 @@ func runServe(args []string) error {
 	block := fs.Int64("block", 1<<20, "parquet fetch block size in bytes")
 	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
 	debug := fs.Bool("debug", false, "log one line per phase to stderr")
+	budget := fs.Int64("budget", 32, "megabytes one query may fetch")
 	_ = fs.Parse(args)
 
 	svc := buildService(*release, *block, *disk, *debug)
+	svc.ByteBudget = *budget << 20
 	srv := &http.Server{
 		Addr:              *addr,
 		Handler:           api.Handler(svc),
@@ -60,10 +62,12 @@ func runMCP(args []string) error {
 	block := fs.Int64("block", 1<<20, "parquet fetch block size in bytes")
 	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
 	debug := fs.Bool("debug", false, "log one line per phase to stderr")
+	budget := fs.Int64("budget", 32, "megabytes one query may fetch")
 	_ = fs.Parse(args)
 
 	// stdout carries JSON-RPC only; every diagnostic goes to stderr.
 	svc := buildService(*release, *block, *disk, *debug)
+	svc.ByteBudget = *budget << 20
 	log.SetOutput(os.Stderr)
 	srv := api.MCPServer(svc)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)

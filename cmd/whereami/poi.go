@@ -25,6 +25,7 @@ func runPOI(args []string) error {
 	openOnly := fs.Bool("open", false, "only places whose operating_status is open")
 	minConf := fs.Float64("min-conf", 0, "minimum confidence")
 	maxRG := fs.Int("max-rg", 8, "row groups per file, 0 = unlimited")
+	budget := fs.Int64("budget", 32, "megabytes this query may fetch")
 	asJSON := fs.Bool("json", false, "print the api.POIResult as JSON")
 	detail := fs.Bool("detail", false, "also return address, website and phone (more bytes)")
 	debug := fs.Bool("debug", false, "print one line per phase")
@@ -55,7 +56,7 @@ func runPOI(args []string) error {
 	}
 
 	f := overture.NewFetcher(overture.FetchOptions{BlockSize: *block, Dir: *disk})
-	svc := &where.Service{Cat: newCatalog(*release), Fetch: f, MaxRowGroups: *maxRG}
+	svc := &where.Service{Cat: newCatalog(*release), Fetch: f, MaxRowGroups: *maxRG, ByteBudget: *budget << 20}
 	if *debug {
 		svc.Debug = func(format string, a ...any) { fmt.Fprintf(os.Stderr, "  · "+format+"\n", a...) }
 	}

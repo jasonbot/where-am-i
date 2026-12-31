@@ -199,6 +199,49 @@ for POI.
 ./whereami tile -scan 2     # which tile id holds which part of the world
 ```
 
+## Names in other languages
+
+Overture carries per-language names on every division and place, in a `names`
+object keyed by BCP-47-ish tags: a language with optional script and region, so
+`ml`, `en`, `zh-Hans`, `zh-Hant-HK`, `pt-BR`, `sr-Cyrl`. There are **no
+`en_US`-style keys** — a request for `en_US` falls back to `en`, `ml_IN` to `ml`.
+
+```sh
+$ ./whereami whoami -lat 11.82979 -lon 75.56531 -lang ml
+കണ്ണൂര്‍ ജില്ല, കേരളം, ഇന്ത്യ
+  in   country       ഇന്ത്യ             [ml]
+  in   region        കേരളം              [ml]
+  in   county        കണ്ണൂര്‍ ജില്ല         [ml]
+  near locality      കൂത്തുപറമ്പ്         [ml]
+
+$ ./whereami whoami -lat 37.738478 -lon -122.144079 -lang ml,en
+San Leandro, അൽമേഡ കൌണ്ടി, കാലിഫോർണിയ, അമേരിക്കന്‍ ഐക്യനാടുകള്
+  in   county        അൽമേഡ കൌണ്ടി, …   [ml]
+  in   locality      San Leandro                  ← no ml name for the city
+```
+
+`-lang` takes a preference list (`ml,en`), each tag falls back through its
+parents (`zh-Hant-HK` → `zh-Hant` → `zh`), then to any other subtag of the same
+language, then to a language-tagged rule, then to the primary name. Each
+division reports `name_lang`, so a caller can see which locale it actually got
+and where it fell back — San Leandro the city only exists in English, while
+Alameda County has a Malayalam name.
+
+What the data actually holds, for the three references:
+
+| feature | languages present |
+|---|---|
+| Koothuparamba (locality) | `ml` കൂത്തുപറമ്പ്, `en`, `kn`, `ta`, `te` |
+| Kannur (county) | ~20, incl. `ml` കണ്ണൂര്‍ ജില്ല |
+| San Leandro (city) | none — primary only |
+| Alameda County | ~80, incl. `ml`, `zh-Hans`, `zh-Hant`, `es`, `vi` |
+| California (region) | ~200, incl. `ml`, `zh-Hant-HK` vs `zh-Hant-TW`, `pt-BR` vs `pt-PT` |
+| Redlands (city) | `ko`, `zh`, `sr-Cyrl`, `uk`, `ja` |
+
+The same parameter is `?lang=ml` on `/v1/whoami` and `lang` on the `where_am_i`
+MCP tool. Place names from the division name index are not localized yet: the
+index stores one name per division, so `geocode` answers in the primary name.
+
 ## Reverse geocode
 
 Nearest address points from the `addresses` theme, pruned to the row groups

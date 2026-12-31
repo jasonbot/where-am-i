@@ -77,6 +77,7 @@ func divisionsFromTile(raw []byte, z, tx, ty uint32, lon, lat float64) ([]div, e
 		b := f.Shape.BBox()
 		out = append(out, div{
 			id: f.Props["id"], subtype: f.Props["subtype"], name: f.Name,
+			names:   f.Props["names"],
 			country: f.Props["country"], lon: lon, lat: lat,
 			in: true, land: !hasLand || land == "true",
 			area: (b.XMax - b.XMin) * (b.YMax - b.YMin),

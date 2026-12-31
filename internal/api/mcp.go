@@ -15,6 +15,7 @@ type WhoAmIInput struct {
 	Lat         float64 `json:"lat" jsonschema:"latitude of the fix"`
 	Lon         float64 `json:"lon" jsonschema:"longitude of the fix"`
 	NearRadiusM float64 `json:"near_radius_m,omitempty" jsonschema:"how far to look for nearby neighbourhoods, default 5000 m"`
+	Lang        string  `json:"lang,omitempty" jsonschema:"preferred name languages, comma separated, e.g. ml,en"`
 }
 
 type ReverseInput struct {
@@ -52,7 +53,7 @@ func MCPServer(svc Service) *mcp.Server {
 		Name:        "where_am_i",
 		Description: "Report where a coordinate is: the country, region, county, city and neighbourhood it is inside, plus the nearest neighbourhoods. Use it whenever someone asks 'where am I' or what a coordinate belongs to.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in WhoAmIInput) (*mcp.CallToolResult, WhoAmIResult, error) {
-		res, err := svc.WhoAmI(ctx, WhoAmIRequest{Point: Point{Lon: in.Lon, Lat: in.Lat}, NearRadiusM: in.NearRadiusM})
+		res, err := svc.WhoAmI(ctx, WhoAmIRequest{Point: Point{Lon: in.Lon, Lat: in.Lat}, NearRadiusM: in.NearRadiusM, Lang: in.Lang})
 		if err != nil {
 			return errorResult(err), WhoAmIResult{}, nil
 		}
