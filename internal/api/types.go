@@ -1,0 +1,129 @@
+// Package api defines the request and response shapes shared by the REST
+// handlers and the MCP tools, so the two transports cannot drift apart.
+//
+//	core Service  ->  REST /v1/...  ->  MCP tools
+//	Geocode       ->  GET /v1/geocode    ->  geocode
+//	Reverse       ->  GET /v1/reverse    ->  reverse_geocode
+//	WhoAmI        ->  GET /v1/whoami     ->  where_am_i
+//	POI           ->  POST /v1/poi       ->  poi_search
+package api
+
+import (
+	"context"
+	"encoding/json"
+)
+
+// Service is the four operations both transports expose.
+type Service interface {
+	Geocode(ctx context.Context, req GeocodeRequest) (GeocodeResult, error)
+	Reverse(ctx context.Context, req ReverseRequest) (ReverseResult, error)
+	WhoAmI(ctx context.Context, req WhoAmIRequest) (WhoAmIResult, error)
+	POI(ctx context.Context, req POIRequest) (POIResult, error)
+}
+
+// Point is a lon/lat pair.
+type Point struct {
+	Lon float64 `json:"lon"`
+	Lat float64 `json:"lat"`
+}
+
+// GeocodeRequest is an address or place name to resolve.
+type GeocodeRequest struct {
+	Query  string  `json:"q" jsonschema:"the address or place name, e.g. 723 SW 10th Ave, Portland, OR"`
+	Focus  *Point  `json:"focus,omitempty" jsonschema:"optional point to bias and scope the search"`
+	Limit  int     `json:"limit,omitempty"`
+	Radius float64 `json:"radius_m,omitempty" jsonschema:"search radius around focus, default 25000"`
+}
+
+// GeocodeHit is one resolved location.
+type GeocodeHit struct {
+	Label      string            `json:"label"`
+	Address    string            `json:"address,omitempty"`
+	Components map[string]string `json:"components,omitempty"`
+	Point      Point             `json:"point"`
+	Score      float64           `json:"score"`
+	Scope      string            `json:"scope"` // "region" (address index) or "admin" (division names)
+	GERS       string            `json:"gers_id,omitempty"`
+}
+
+// GeocodeResult is the ranked answer.
+type GeocodeResult struct {
+	Query   string       `json:"query"`
+	Release string       `json:"release"`
+	Hits    []GeocodeHit `json:"hits"`
+}
+
+// ReverseRequest asks for the nearest address to a fix.
+type ReverseRequest struct {
+	Point   Point   `json:"point"`
+	RadiusM float64 `json:"radius_m,omitempty" jsonschema:"search radius in meters, default 200"`
+	Limit   int     `json:"limit,omitempty"`
+}
+
+// ReverseResult adds the containing divisions to the nearest address.
+type ReverseResult struct {
+	Release   string      `json:"release"`
+	Address   *GeocodeHit `json:"nearest_address"`
+	Divisions []Division  `json:"divisions"`
+	NearestM  float64     `json:"nearest_m"`
+}
+
+// Division is one step of the administrative chain.
+type Division struct {
+	Subtype    string  `json:"subtype"` // country, region, county, localadmin, locality, macrohood, neighborhood
+	Name       string  `json:"name"`
+	DivisionID string  `json:"division_id"`
+	AdminLevel int     `json:"admin_level,omitempty"`
+	DistanceM  float64 `json:"distance_m"`
+	Contains   bool    `json:"contains"` // false means "near", not "in"
+}
+
+// WhoAmIRequest is a bare fix.
+type WhoAmIRequest struct {
+	Point       Point   `json:"point"`
+	NearRadiusM float64 `json:"near_radius_m,omitempty" jsonschema:"how far to look for nearby neighbourhoods, default 5000"`
+}
+
+// WhoAmIResult is what the fix is inside, ordered country-first.
+type WhoAmIResult struct {
+	Label     string     `json:"label"` // one line, e.g. "Buckman, Portland, Multnomah County, Oregon, United States"
+	Country   string     `json:"country,omitempty"`
+	Divisions []Division `json:"divisions"`
+	Nearby    []Division `json:"nearby,omitempty"`
+	Release   string     `json:"release"`
+}
+
+// POIRequest is a radius or polygon search over places.
+type POIRequest struct {
+	Point         *Point          `json:"point,omitempty"`
+	RadiusM       float64         `json:"radius_m,omitempty"`
+	Polygon       json.RawMessage `json:"polygon,omitempty" jsonschema:"GeoJSON Polygon or MultiPolygon"`
+	Categories    []string        `json:"categories,omitempty" jsonschema:"category names, matched against taxonomy.primary and the taxonomy hierarchy, e.g. [coffee_shop, restaurant]"`
+	Limit         int             `json:"limit,omitempty"`
+	OpenOnly      bool            `json:"open_only,omitempty" jsonschema:"only places whose operating_status is open"`
+	MinConfidence float64         `json:"min_confidence,omitempty"`
+}
+
+// POIHit is one place.
+type POIHit struct {
+	Name            string   `json:"name"`
+	PrimaryCategory string   `json:"primary_category"`
+	Categories      []string `json:"categories,omitempty"`
+	Address         string   `json:"address,omitempty"`
+	Website         string   `json:"website,omitempty"`
+	Phone           string   `json:"phone,omitempty"`
+	Point           Point    `json:"point"`
+	DistanceM       float64  `json:"distance_m,omitempty"`
+	Confidence      float64  `json:"confidence,omitempty"`
+	OperatingStatus string   `json:"operating_status,omitempty"`
+	GERS            string   `json:"gers_id"`
+}
+
+// POIResult is the ranked answer.
+type POIResult struct {
+	Count   int      `json:"count"`
+	Release string   `json:"release"`
+	Items   []POIHit `json:"items"`
+	// Truncated is set when the request hit a row-group or byte budget.
+	Truncated bool `json:"truncated,omitempty"`
+}

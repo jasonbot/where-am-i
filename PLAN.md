@@ -1,0 +1,333 @@
+# whereami — Overture-backed geocoding service (REST + stdio MCP)
+
+Status: proposal, v0. Everything in §1 was measured on this machine against the live
+public bucket, not guessed.
+
+---
+
+## 1. What I verified first (numbers are real)
+
+Overture's public bucket answers unauthenticated HTTP `Range` requests (`206 Partial
+Content`, `Accept-Ranges: bytes`). That is the whole trick: a Go process can read a
+planet-scale GeoParquet dataset with no DuckDB, no CGO, no ETL.
+
+Latest release, from `https://stac.overturemaps.org/catalog.json`:
+
+| theme / type | files | bytes/file | rows/file | rowgroups | planet rows | planet size |
+|---|---|---|---|---|---|---|
+| places / place | 16 | 816 MB | 6.20 M | 512 | ~99 M | ~13 GB |
+| addresses / address | 64 | 395 MB | 7.46 M | 256 | ~477 M | ~25 GB |
+| divisions / division (points) | 1 | 586 MB | 4.71 M | 256 | 4.71 M | 586 MB |
+| divisions / division_area (polygons) | 8 | 790 MB | 143 k (`id` unique) | 128 | ~1.1 M | ~6.3 GB |
+
+Release `2026-12-16.0` (`latest`). Two facts that make the design work:
+
+1. **Row groups are spatially clustered.** Reading only the footer (no data pages)
+   gives a per-row-group bbox index. Sampled from a places file:
+   `rg96 x[-99.145,-99.126] y[19.282,19.397]`, `rg48 x[-100.756,-99.245]`. A 1 km
+   POI query therefore touches 1–2 row groups ≈ **1.9 MB compressed**, not 816 MB.
+2. **Footer + row-group stats are cheap and already a spatial index.** Opening a
+   file = 3 HTTP calls, 3.2 MB, ~0.5–1.4 s. Cache 16 footers and you have a
+   planet-wide spatial index for places in ~48 MB of RAM.
+
+The bad news, also measured: parquet-go over a naive `ReadAt` does **145 HTTP GETs
+to read one 1.9 MB row group (11.6 s)** — one tiny GET per page, latency-bound.
+That is the one component that must be written carefully (§3.2). Target after
+coalescing: **6–10 GETs, < 1 s per row group**.
+
+Column sets confirmed from the footers (only what we need, per type):
+
+- `place`: `id, geometry, bbox, names.primary, names.common, brand, addresses,
+  basic_category, taxonomy.primary, taxonomy.hierarchy, operating_status,
+  confidence, websites, phones`
+- `address`: `id, geometry, bbox, street, number, unit, postcode, postal_city,
+  address_levels, country`
+- `division`: `id, geometry, bbox, subtype, admin_level, class, names.primary,
+  names.common, country, region, hierarchies[].{division_id,subtype,name},
+  parent_division_id, population, capital_division_ids, is_land`
+- `division_area`: `id, geometry, bbox, subtype, admin_level, class, names.primary,
+  country, region, division_id, is_land, is_territorial`
+
+`division.hierarchies` is a precomputed ancestor chain — it makes "where am I"
+mostly a lookup, not a graph walk.
+
+Note for v0: places `categories` was **removed in the September 2026 release**;
+filtering uses `basic_category` + `taxonomy.hierarchy`.
+
+---
+
+## 2. Shape of the service
+
+One module, one binary, one core package; REST and MCP are thin adapters over the
+same four functions.
+
+```
+whereami
+├── serve            # REST on :8787
+├── mcp              # MCP over stdio (JSON-RPC 2.0, newline delimited)
+├── warm --bbox|--region   # pre-fetch tiles for an area (optional, same code path)
+├── geocode|reverse|whoami|poi   # one-shot CLI, for debugging/scripts
+└── prune            # cache GC
+```
+
+| core fn | REST | MCP tool |
+|---|---|---|
+| `Geocode(q, focus, limit)` | `GET /v1/geocode?q=&focus=lat,lon&limit=` | `geocode` |
+| `Reverse(lat,lon,radius,limit)` | `GET /v1/reverse?lat=&lon=&radius=` | `reverse_geocode` |
+| `WhoAmI(lat,lon)` | `GET /v1/whoami?lat=&lon=` | `where_am_i` |
+| `POI(query)` | `POST /v1/poi` (point+radius or GeoJSON polygon, +categories) | `poi_search` |
+
+MCP framing rules: **stdout carries only JSON-RPC**; every log line goes to stderr.
+Use the official `github.com/modelcontextprotocol/go-sdk` v1.9.1 with
+`mcp.StdioTransport` — tool JSON schemas come from the input structs, so REST and
+MCP can share the same request types. Fallback if we want zero framework: ~200
+lines of `initialize` / `tools/list` / `tools/call` handling.
+
+REST is `net/http` with Go 1.27 method patterns (`GET /v1/geocode`), no router dep.
+Every response carries `"release":"2026-12-16.0"` so results are reproducible and
+a schema change is visible to callers.
+
+Bound the blast radius on both transports: max row groups per request (24), max
+bytes fetched (32 MB), request timeout 10 s, `Retry-After`-style 429 when the
+fetcher is saturated.
+
+---
+
+## 3. Data access: on-demand, cached per row group
+
+### 3.1 Catalog layer (`internal/overture/catalog.go`)
+
+1. `GET stac.overturemaps.org/catalog.json` → `latest` (cached 24 h, disk).
+2. `GET /<release>/<theme>/<type>/collection.json` → items, each with the AWS/Azure
+   `href` and a bbox. Cache on disk per release (immutable).
+3. Map query bbox → candidate file set. For places/addresses this is normally one
+   file; for division_area, up to 8.
+
+`--release` pins a release; default tracks `latest` but only after a warm cache hit
+(never silently mix releases inside one cache dir — the dir is keyed by release).
+
+### 3.2 Parquet-over-HTTP layer (`internal/overture/fetch.go`) — the one real piece of work
+
+- `httpReaderAt`: implements `io.ReaderAt` over HTTP range GETs with
+  - **range coalescing**: one GET per contiguous span, spans merged when the gap is
+    < 256 KB and extended to a 1 MB minimum, so 145 page GETs collapse to a handful;
+  - **block cache**: 4 MB blocks, in-memory LRU (`tidwall/hashmap` + intrusive list),
+    default 256 MB, plus optional on-disk block cache with `O_DIRECT`-free plain
+    files keyed by `(file, block)`;
+  - bounded parallelism (`errgroup`, 4–8 GETs in flight) and per-request byte budget.
+- **row-group pruning**: from the footer, keep row groups whose `bbox.{xmin,ymin,xmax,ymax}`
+  stats intersect the query rect (stats are DOUBLE — decode accordingly). No spatial
+  index files to build; the Parquet footer *is* the index.
+- **column projection**: build a narrow struct per type and read through
+  `parquet.NewGenericReader[T]`, or `parquet.ConvertRowGroup(rg, conv)` to drop
+  unneeded leaves. Must confirm skipped columns are never paged in — if parquet-go
+  can't guarantee it, fall back to `apache/arrow-go/v18/pqarrow` (supports explicit
+  column selection) at the cost of a bigger dependency tree.
+
+### 3.3 Tile cache (`internal/store`)
+
+Unit = one row group of one type. A cold query in a new area downloads 1–3 row
+groups (~2–6 MB) and writes a decoded shard:
+
+```
+~/.cache/whereami/2026-12-16.0/place/<file-hash>/rg00x1.sqlite-ish
+```
+
+v0 writes `jsonl.gz` per row group (inspectable, ~5 min of work) and loads it into
+memory structures on demand; v1 can switch to a fixed-width binary + mmap if the
+numbers justify it. `warm --bbox` is just "walk the same pruning logic and
+materialise every tile in the rect", so there is exactly **one** fetch code path —
+no separate ingest pipeline to keep in sync.
+
+Memory per hot tile: ~30 k addresses or ~15 k places → a few MB as Go structs plus
+an `rtred` R-tree. Hot-set cap with LRU eviction (`--mem`, default 512 MB).
+
+Why not DuckDB(CGO) or overturemaps-py: both are fine for analysis, but this needs
+a single static binary with no Python and no CGO, and the footer-pruning path above
+already gives per-request locality.
+
+---
+
+## 4. The four modalities
+
+### 4.1 `whoami(lat, lon)` — "where am I"
+
+Two passes, cheap first:
+
+1. **Points pass** (fast, always available): in-memory/`rtred` index over
+   `division` points (4.71 M, ~200 MB compact, one 586 MB file — a one-time warm).
+   Nearest point per subtype within 5 km gives an instant answer including the
+   `hierarchies` chain.
+2. **Polygon pass** (authoritative): candidate `division_area` row groups from bbox
+   stats → bbox prefilter → exact point-in-polygon (`tidwall/geojson`
+   `Polygon.WithinPoint`), prefer `is_land = true`, drop maritime/territorial
+   duplicates, keep the best rank per subtype
+   (`country > dependency > region > county > localadmin > locality > macrohood > neighborhood`).
+
+Response: an ordered list, each entry `{subtype, name, division_id, admin_level,
+distance_m, contains: bool}` — `contains` distinguishes "you are in X" from "X is
+1.2 km away", which is what makes neighborhood answers actually useful when the
+address sits just outside a named district. Plus:
+
+- `label`: `"Alberta Arts District, Portland, Multnomah County, Oregon, United States"`
+  built from the containment chain (one line, LLM-friendly; also what the MCP tool
+  returns first).
+- `nearby`: up to 3 nearest neighborhoods/localities within 5 km by distance.
+- `country_code`, `release`.
+
+### 4.2 `poi(point|polygon, radius_m, categories, limit)`
+
+- Geometry: point+radius or GeoJSON `Polygon`/`MultiPolygon` (bbox from geometry,
+  then exact pip).
+- Prune by row-group bbox stats, decode only the place columns needed.
+- Category filter over `taxonomy.primary` **and** `taxonomy.hierarchy` (`contains`
+  semantics), so `restaurant` matches a `casual_eatery`, and `--category
+  food_and_drink` catches the whole subtree. `basic_category` for coarse lists.
+- Default `operating_status = open` (overridable), drop `confidence < 0.4`
+  (overridable).
+- Rank by distance (`tidwall/geojson` point distance) or confidence.
+- Each hit: `name, primary_category, hierarchy, distance_m, address, confidence,
+  phones, websites, gers_id, lon, lat`.
+
+### 4.3 `reverse(lat, lon, radius_m)` — reverse geocode
+
+Nearest address points in the row-group tiles covering the radius, exact haversine,
+interpolate nothing (Overture has no street ranges). Response includes the address
+components, `distance_m`, and the whoami containment chain (locals call it "the
+nearest address to you is 14 m away, in X"). No address within the radius → return
+the divisions and an explicit `"nearest_address": null`, never a fabricated one.
+
+### 4.4 `geocode(q, focus?)` — address → point
+
+Honest about scope, because global fuzzy geocoding over 477 M addresses is a
+different product:
+
+- Parse to `{number, street, unit, locality, region, postcode}` with a small
+  heuristic parser (`internal/addr`); tolerate abbreviations (`St/Street`, `NE`,
+  `Apt/#`), fold case, strip punctuation.
+- **With `focus` or `bbox`** (or a cached warm region): prune row groups by bbox,
+  match normalized street (token-set + Levenshtein ≤ 1 per token) and exact house
+  number, then rank: number+street exact > street > postcode/locality.
+- **Without a scope**: match against the *divisions* name index only (4.71 M names,
+  `tidwall/btree` prefix index, built once) → "Portland, Oregon" style results
+  with a representative point. Global address geocoding arrives only as warmed
+  regions grow; the API says which mode it used via `"scope":"region|admin"`.
+- Response entries: `matched_address, lon, lat, components, confidence,
+  gers_id, scope, score`.
+
+---
+
+## 5. Repo layout
+
+```
+where-am-i/
+  go.mod
+  cmd/whereami/main.go              # subcommands
+  internal/overture/catalog.go      # STAC: release, items, file bbox
+  internal/overture/fetch.go        # httpReaderAt: coalesce, blocks, budget
+  internal/overture/prune.go        # footer stats -> rowgroups, column projection
+  internal/overture/types.go        # narrow structs per feature type
+  internal/store/store.go           # cache dir layout, tiles, LRU, prune
+  internal/index/rtree.go           # rtred wrapper (rect + kNN ring search)
+  internal/index/names.go           # btree prefix/trigram index (divisions, streets)
+  internal/geo/whoami.go
+  internal/geo/poi.go
+  internal/geo/reverse.go
+  internal/geo/geocode.go
+  internal/geo/addr.go              # address parser/normalizer
+  internal/api/http.go              # REST
+  internal/api/mcp.go               # MCP stdio
+  internal/api/types.go             # shared request/response structs
+  docs/PLAN.md
+```
+
+Dependencies (all pure Go, no CGO):
+
+| module | version | use |
+|---|---|---|
+| `github.com/parquet-go/parquet-go` | v0.34.2 | GeoParquet footer + row groups over `io.ReaderAt` |
+| `github.com/modelcontextprotocol/go-sdk` | v1.9.1 | MCP stdio server |
+| `github.com/tidwall/rtred` | v0.1.2 | R-tree (rects, kNN rings) |
+| `github.com/tidwall/btree` | v1.8.2 | sorted name/postings index |
+| `github.com/tidwall/geojson` | v1.4.6 | pip, distance, rect, GeoJSON parse/encode |
+| `github.com/tidwall/gjson` | v1.22.3 | JSON field extraction on GeoJSON payloads |
+| `github.com/tidwall/hashmap` | latest | block/tile LRU |
+
+(`apache/arrow-go/v18` v18.9.0 only if column projection forces it.)
+
+---
+
+## 6. Milestones
+
+0. **Spike: done.** Verified range reads, release layout, row-group spatial
+   clustering, footer index, per-file sizes and column sets. Built the coalescing
+   `ReaderAt` and measured it on a real Portland query — see "Spike result" below.
+1. **Fetcher + store (1 day).** Catalog client, prune, tile cache, `warm`.
+2. **whoami (1 day).** Point index + polygon containment; the label chain.
+3. **poi (1 day).** Radius and polygon, taxonomy filter.
+4. **reverse + geocode (1.5 days).** Nearest-address, address parser, name index.
+5. **Transports + docs (½ day).** REST, MCP stdio, `whereami mcp` in a client
+   config, README with the four examples.
+6. **Hardening.** Golden tests against a fixed bbox (opt-in `-tags network`),
+   cache GC, metrics (GETs, bytes, p95), rate limits.
+
+Total: roughly one focused week to something usable, with the fetch layer as the
+only genuinely interesting engineering.
+
+---
+
+### Spike result (measured against release 2026-12-16.0)
+
+One 500 m POI query at 45.5231,-122.6765, over the 887 MB places part:
+
+| | GETs | bytes | time |
+|---|---|---|---|
+| naive ReaderAt, one row group | 145 | 1.9 MB | 11.6 s |
+| footer, cold | 3–5 | 5.0 MB | 0.9–8.8 s |
+| one row group (15 798 rows) | 3 | 3.15 MB | 2.2–2.9 s |
+| query, cold cache | 6–8 | 8.1 MB | 3.5–10.7 s |
+| query, warm block cache | 0 | 0 | 130–300 ms |
+
+Conclusions that change the plan:
+
+- **1 MiB blocks, not 4 MiB.** Bigger blocks were worse (10.2 MB, 6.3 s): they
+  pull in bytes nobody reads. `SkipPageIndex` made no difference.
+- **The footer, not the data, is the cold cost.** ~5 MB per part means first
+  contact with a part costs seconds. Hence: the on-disk block cache is mandatory,
+  not an optimisation, and the service should open the parts it expects to serve
+  in the background at startup. A parsed-footer cache is the next lever.
+- **Pruning is as good as promised**: 1 of 512 row groups, 3.15 MB, for a 500 m
+  radius. That is the whole design working.
+- Correctness sanity check: 3 750 places within 500 m of downtown Portland,
+  nearest 3 m away.
+
+## 7. Risks and limits, stated up front
+
+- **Cold latency.** Measured 3.5–10.7 s cold, 130–300 ms warm. The variance is
+  the link, and the bill is the ~5 MB footer per part. Next levers, in order:
+  cache parsed footers (skip the parse and the read), prefetch the parts for a
+  served region at startup, and only then parallel per-column-chunk GETs.
+- **Egress/requests.** Public bucket, no requester-pays, but GET counts matter for
+  politeness: tier-1 cache must make repeats zero-GET. Never re-fetch a tile.
+- **Schema churn.** Overture renamed places categories in Sep 2026. Pin the release
+  in the cache dir and in every response; keep the field mapping in one file.
+- **Address quality.** `addresses` has no city (only `postal_city`) and no street
+  ranges: reverse geocode is nearest-point only, and geocode needs a spatial scope.
+  Say so in the API rather than pretending.
+- **Polar/antimeridian.** division/area bboxes cross ±180; clip query rects and
+  split polygons at the antimeridian before pruning.
+- **RAM.** Global division points (4.7 M) + areas (1.1 M polygons) resident is
+  ~1–2 GB if fully loaded. Default: only points resident, polygons on-demand per
+  tile; `--resident-areas` opts in.
+- **Licensing.** Overture data is CDLA-Permissive-2.0 and sources vary; cache
+  egress redistribution is fine, but re-serve must attribute Overture.
+
+## 8. Decisions I'd like from you
+
+1. Binary/route naming: `whereami` + `/v1/...` + tools `geocode`,
+   `reverse_geocode`, `where_am_i`, `poi_search` — or something else?
+2. Global admin index resident by default (fast whoami everywhere, ~700 MB RSS),
+   or strictly lazy per tile (small RSS, slower first answer)?
+3. MCP: official Go SDK (my default) versus hand-rolled JSON-RPC with no framework?
+4. Cache location/format: `~/.cache/whereami/<release>/` with `jsonl.gz` tiles for
+   v0, binary+mmap later — acceptable?

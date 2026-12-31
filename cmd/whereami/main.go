@@ -1,0 +1,268 @@
+// Command whereami answers where you are, from Overture Maps data.
+//
+// Usage:
+//
+//	whereami bench -lat 45.5231 -lon -122.6765 -radius 500
+//	whereami info  -theme places -type place
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/jscheier/where-am-i/internal/geo"
+	"github.com/jscheier/where-am-i/internal/overture"
+	"github.com/parquet-go/parquet-go"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	var err error
+	switch os.Args[1] {
+	case "bench":
+		err = runBench(os.Args[2:])
+	case "info":
+		err = runInfo(os.Args[2:])
+	case "version":
+		fmt.Println("whereami dev")
+	case "-h", "--help", "help":
+		usage()
+	default:
+		fmt.Fprintf(os.Stderr, "whereami: unknown command %q\n", os.Args[1])
+		usage()
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "whereami: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Fprint(os.Stderr, `whereami <command> [flags]
+
+commands:
+  bench    time one point-radius POI query end to end (cold, then warm)
+  info     list parquet parts for a theme/type and their extents
+  version  print the version
+`)
+}
+
+func cacheDir() string {
+	if d := os.Getenv("WHEREAMI_CACHE"); d != "" {
+		return d
+	}
+	home, _ := os.UserHomeDir()
+	return home + "/.cache/whereami"
+}
+
+func newCatalog(release string) *overture.Catalog {
+	dir := cacheDir() + "/catalog"
+	return &overture.Catalog{Release: release, CacheDir: dir}
+}
+
+type place struct {
+	ID       string
+	Name     string
+	Category string
+	Primary  string
+	Lon, Lat float64
+	DistM    float64
+}
+
+func runBench(args []string) error {
+	fs := flag.NewFlagSet("bench", flag.ExitOnError)
+	lat := fs.Float64("lat", 45.5231, "point latitude")
+	lon := fs.Float64("lon", -122.6765, "point longitude")
+	radius := fs.Float64("radius", 500, "radius in meters")
+	category := fs.String("category", "", "category filter (basic_category or taxonomy.primary)")
+	limit := fs.Int("limit", 8, "results to print")
+	maxRG := fs.Int("max-rg", 12, "row groups per file, 0 = unlimited")
+	release := fs.String("release", "", "pin an Overture release (default: latest)")
+	block := fs.Int64("block", 1<<20, "fetch block size in bytes")
+	diskCache := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory (empty: memory only)")
+	_ = fs.Parse(args)
+
+	f := overture.NewFetcher(overture.FetchOptions{BlockSize: *block, Dir: *diskCache})
+	if *diskCache != "" {
+		fmt.Printf("block cache %s\n", *diskCache)
+	}
+	cat := newCatalog(*release)
+	rel, err := cat.Latest()
+	if err != nil {
+		return err
+	}
+	cat.Release = rel
+	fmt.Printf("release %s\n", rel)
+
+	items, err := cat.Items("places", "place")
+	if err != nil {
+		return err
+	}
+	rect := geo.Around(*lon, *lat, *radius)
+	fmt.Printf("query %.5f,%.5f r=%.0fm -> bbox %s\n", *lat, *lon, *radius, fmtRect(rect))
+
+	var files []overture.Item
+	for _, it := range items {
+		if it.BBox.Intersects(rect) {
+			files = append(files, it)
+		}
+	}
+	if len(files) == 0 {
+		return fmt.Errorf("no place file covers that point")
+	}
+	fmt.Printf("parts intersecting: %d of %d\n\n", len(files), len(items))
+
+	var found []place
+	var rgUsed, rgTotal int
+	var rowsScanned int64
+	all := files
+	if len(all) > 1 {
+		all = all[:1] // one part is enough for the spike
+	}
+
+	for pass := 1; pass <= 2; pass++ {
+		f.ResetStats()
+		t0 := time.Now()
+		found = found[:0]
+		rgUsed, rgTotal, rowsScanned = 0, 0, 0
+
+		for _, it := range all {
+			tOpen := time.Now()
+			f.ResetStats()
+			at, size, err := f.Reader(it.URL)
+			if err != nil {
+				return err
+			}
+			d, err := overture.OpenDataset(at, size, it)
+			if err != nil {
+				return err
+			}
+			openMS := time.Since(tOpen)
+			openStats := f.Stats()
+
+			f.ResetStats()
+			tRead := time.Now()
+			rgTotal += len(d.RGs)
+			sel := d.Select(rect, *maxRG)
+			rgUsed += len(sel)
+			if len(sel) == 0 {
+				return fmt.Errorf("no row group covers the query in %s", it.ID)
+			}
+			proj, err := d.Project("id", "names.primary", "basic_category", "taxonomy.primary", "geometry", "bbox.xmin", "bbox.ymin", "bbox.xmax", "bbox.ymax")
+			if err != nil {
+				return err
+			}
+			idx := map[string]int{}
+			for i, p := range proj.Paths {
+				idx[p] = i
+			}
+			for _, i := range sel {
+				rg := d.RowGroup(i)
+				err := overture.Scan(rg, proj, func(v []parquet.Value) {
+					rowsScanned++
+					plon, plat, ok := overture.PointWKB(v[idx["geometry"]].ByteArray())
+					if !ok {
+						return
+					}
+					if !rect.Contains(plon, plat) {
+						return
+					}
+					dist := geo.DistanceM(*lon, *lat, plon, plat)
+					if dist > *radius {
+						return
+					}
+					p := place{
+						ID:       v[idx["id"]].String(),
+						Name:     v[idx["names.primary"]].String(),
+						Category: v[idx["basic_category"]].String(),
+						Primary:  v[idx["taxonomy.primary"]].String(),
+						Lon:      plon, Lat: plat, DistM: dist,
+					}
+					if *category != "" && !strings.EqualFold(p.Category, *category) && !strings.EqualFold(p.Primary, *category) {
+						return
+					}
+					found = append(found, p)
+				})
+				if err != nil {
+					return err
+				}
+			}
+			readMS := time.Since(tRead)
+			readStats := f.Stats()
+
+			label := "cold"
+			if pass == 2 {
+				label = "warm"
+			}
+			fmt.Printf("%-4s file %s\n", label, shortID(it.ID))
+			fmt.Printf("     size %6.1f MB  rows %d  rowgroups %d\n", float64(size)/1e6, d.NumRows(), len(d.RGs))
+			fmt.Printf("     footer %7.0f ms  %2d GET %6.2f MB\n", ms(openMS), openStats.Gets, float64(openStats.Bytes)/1e6)
+			fmt.Printf("     read   %7.0f ms  %2d GET %6.2f MB   (%d rows scanned, %d rowgroups)\n", ms(readMS), readStats.Gets, float64(readStats.Bytes)/1e6, rowsScanned, len(sel))
+		}
+		fmt.Printf("     total  %7.0f ms  matched %d\n\n", ms(time.Since(t0)), len(found))
+	}
+
+	sort.Slice(found, func(i, j int) bool { return found[i].DistM < found[j].DistM })
+	fmt.Printf("%d POIs within %.0f m", len(found), *radius)
+	if *category != "" {
+		fmt.Printf(" matching %q", *category)
+	}
+	fmt.Println(":")
+	if len(found) > *limit {
+		found = found[:*limit]
+	}
+	for _, p := range found {
+		fmt.Printf("  %5.0f m  %-34s %-18s %s (%.5f,%.5f)\n", p.DistM, trunc(p.Name, 34), trunc(p.Primary, 18), trunc(p.ID, 14), p.Lat, p.Lon)
+	}
+	return nil
+}
+
+func runInfo(args []string) error {
+	fs := flag.NewFlagSet("info", flag.ExitOnError)
+	theme := fs.String("theme", "places", "theme")
+	typ := fs.String("type", "place", "type")
+	release := fs.String("release", "", "pin an Overture release")
+	_ = fs.Parse(args)
+	cat := newCatalog(*release)
+	rel, err := cat.Latest()
+	if err != nil {
+		return err
+	}
+	items, err := cat.Items(*theme, *typ)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("release %s  %s/%s  %d parts\n", rel, *theme, *typ, len(items))
+	for _, it := range items {
+		fmt.Printf("  %-14s %s\n", shortID(it.ID), fmtRect(it.BBox))
+	}
+	return nil
+}
+
+func ms(d time.Duration) float64 { return float64(d) / 1e6 }
+
+func shortID(id string) string {
+	if len(id) > 13 {
+		return id[:13]
+	}
+	return id
+}
+
+func trunc(s string, n int) string {
+	if len(s) > n {
+		return s[:n-1] + "…"
+	}
+	return s
+}
+
+func fmtRect(r geo.Rect) string {
+	return fmt.Sprintf("[%.3f,%.3f,%.3f,%.3f]", r.XMin, r.YMin, r.XMax, r.YMax)
+}
