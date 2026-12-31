@@ -735,3 +735,16 @@ tests check the network paths against a saved blob:
 WHEREAMI_URL=... WHEREAMI_REF=/tmp/z0.tile go test ./internal/overture -run Remote
 WHEREAMI_PMTILES=... WHEREAMI_REF=/tmp/z0.tile go test ./internal/pmtiles -run Remote
 ```
+
+## License
+
+Source-available, **not** open source: [PolyForm
+Noncommercial 1.0.0](LICENSE) — free for any noncommercial purpose (personal
+study, hobby projects, research, experiment, and charitable, educational,
+public research, public safety, public health, environmental and government
+organisations), with commercial use reserved for a separate agreement.
+
+Third-party modules keep their own licenses (see [THIRD_PARTY.md](THIRD_PARTY.md)),
+and Overture Maps data stays under CDLA-Permissive-2.0 with its per-source
+attribution terms — caching and serving that data is governed by those terms,
+not by this repository's license.
