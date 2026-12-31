@@ -113,3 +113,25 @@ func TestParseWKBRejectsGarbage(t *testing.T) {
 		t.Fatalf("linestring = %+v %v", s, err)
 	}
 }
+
+func TestParseWKBLineString(t *testing.T) {
+	w := &wbuf{b: []byte{0x01}}
+	w.u32(2) // linestring
+	w.u32(3)
+	w.f64(-122.68).f64(45.52)
+	w.f64(-122.67).f64(45.53)
+	w.f64(-122.66).f64(45.54)
+	line, ok := ParseWKBLine(w.b)
+	if !ok || len(line) != 3 {
+		t.Fatalf("line = %v %v", line, ok)
+	}
+	if line[2].X != -122.66 || line[2].Y != 45.54 {
+		t.Fatalf("last point = %v", line[2])
+	}
+	// A point is not a line.
+	p := &wbuf{b: []byte{0x01}}
+	p.u32(1).f64(0).f64(0)
+	if _, ok := ParseWKBLine(p.b); ok {
+		t.Fatal("a point decoded as a line")
+	}
+}

@@ -356,6 +356,30 @@ the radius (8 segments/quadrant, 33 points, 0.7% area error at every scale),
 gets 23 per quadrant. Results report `vertices` and `tolerance_m` so a caller can
 see what it got.
 
+## 5e. Routing: the third-party picture
+
+Surveyed for cgo-free Go, checking each `go.mod` for C dependencies:
+
+| library | what it is | cgo | fit |
+|---|---|---|---|
+| `tidwall/tinyqueue` | binary-heap priority queue, zero deps | no | drop-in for `container/heap` in the A* |
+| `tidwall/geodesic` | GeographicLib port, 5–15 nm distances | no | if geodesic length ever matters |
+| `tidwall/cell`, `rtree`, `rtred`, `geoindex` | z-order cells, R-trees, spatial index | no | snapping and spatial joins |
+| `tidwall/tile38` | geofencing server, not a router | no | — |
+| `LdDl/ch` | contraction hierarchies + bidirectional Dijkstra, maneuver restrictions, isochrones, 55★, Apache-2.0 | no | the upgrade for country scale |
+| `LdDl/osm2ch` | OSM PBF → CH input CSV, turn restrictions | no | preprocessing if we ever import OSM |
+| `LdDl/horizon` | map matching + routing over a road graph | no | snapping GPS traces later |
+| `LdDl/go-raptor` | RAPTOR (timetable routing) | no | the transit leg |
+| `Vector-Hector/bifrost` | all-in-one street + transit router (A*, RAPTOR, GTFS, OSM) | no | reference design; 4★, last push 2024, don't depend on it |
+| `fzipp/astar`, `soniakeys/graph`, `gonum/graph/path`, `yourbasic/graph` | generic A*/Dijkstra/K-shortest | no | ours already beats these on turn costs and modes |
+| `coopgo/gtfs`, `sutanmufti/gtfs-parser` | GTFS schedule parsers | no | transit ingest |
+
+Nothing in the ecosystem reads Overture's transportation theme; every router
+above expects OSM PBF. Given our graph is already built from Overture and the
+hand-rolled A* matches OSRM within 2% on distance, the libraries are worth
+taking for the *parts* — a better heap, contraction hierarchies at scale, RAPTOR
+for timetables — rather than replacing the pipeline.
+
 ## 6. Milestones
 
 0. **Spike: done.** Verified range reads, release layout, row-group spatial

@@ -455,6 +455,45 @@ buffer: 49562829 m2 (49.5628 km2)  30381 m  source ref  ref geo_b190be54664e
   Without a hint there is nothing to look in: Overture is indexed spatially, not
   by id, so an id alone means scanning 99 M places. The hint is never guessed.
 
+## Routing (first slice)
+
+`whereami route` walks, bikes or drives between two points over Overture's own
+network: connectors are the nodes, segments the edges, no OSM file involved.
+
+```sh
+$ whereami route -from 45.5231,-122.6817 -to 45.5152,-122.6784 -mode walk -pad 0.02
+walk route: 1238 m, 14.7 min, 17 nodes (snapped 19 m / 3 m)
+      62 m    0.7 min  Southwest Oak Street
+     163 m    1.9 min  Southwest 10th Avenue
+     80 m    1.0 min  Southwest Washington Street
+```
+
+Against OSRM on the same two points, downtown Portland:
+
+| mode | ours | OSRM | distance |
+|---|---|---|---|
+| walk | 1238 m / 14.7 min | 1215 m / 16.2 min | +1.9% |
+| bike | 1251 m / 4.6 min | 1276 m / 5.8 min | −2.0% |
+| drive | 1256 m / 1.5 min | 1275 m / 3.6 min | −1.5% |
+
+Distances agree within 2%, which is the check that matters: the graph is the
+right graph. Times do not, and the reason is honest — the cost model is
+free-flow at posted class speeds with no turn penalties, no traffic signals and
+no crossing delays, so driving comes out ~2× optimistic downtown and walking
+~10% fast. Those penalties are the next piece of work, not a bug in the search.
+
+Extraction is cached per row group, so the first call for an area reads its
+segments and connectors and every later call — including graph rebuilds while
+tuning the cost model — reads nothing:
+
+```
+[-122.702,45.495,-122.658,45.543]: 11106 segments, 18208 connectors, 5 segment + 2 connector row groups, 0.0 MB, 366ms
+```
+
+Limits: no turn restrictions yet (`prohibited_transitions` is in the data, not
+in the router), no elevation, no transit, and one bbox at a time — a country
+needs contraction hierarchies, which is where a library would come in.
+
 ## Scanning a country
 
 `poi_search` is built for a bounded area: it projects a dozen columns and throws

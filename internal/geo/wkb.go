@@ -11,9 +11,10 @@ type XY struct {
 	X, Y float64
 }
 
-// Shape is a decoded WKB geometry: a point, or one or more polygons.
+// Shape is a decoded WKB geometry: a point, a line, or one or more polygons.
 type Shape struct {
 	Point *XY
+	Line  []XY
 	Polys []Poly
 }
 
@@ -70,6 +71,24 @@ func ParseWKB(b []byte) (Shape, error) {
 		}
 		p := XY{lon, lat}
 		return Shape{Point: &p}, nil
+	case wkbLineString:
+		n := d.u32()
+		if d.err != nil {
+			return Shape{}, d.err
+		}
+		line := make([]XY, 0, n)
+		for i := uint32(0); i < n; i++ {
+			x := d.f64()
+			y := d.f64()
+			if dims == 3 {
+				d.f64()
+			}
+			if d.err != nil {
+				return Shape{}, d.err
+			}
+			line = append(line, XY{x, y})
+		}
+		return Shape{Line: line}, nil
 	case wkbPolygon:
 		p, err := d.polygon(dims)
 		if err != nil {
@@ -273,6 +292,16 @@ func ringContains(ring []XY, x, y float64) bool {
 		}
 	}
 	return inside
+}
+
+// ParseWKBLine decodes a WKB LineString, which is what a transportation
+// segment's geometry is.
+func ParseWKBLine(b []byte) ([]XY, bool) {
+	s, err := ParseWKB(b)
+	if err != nil || len(s.Line) < 2 {
+		return nil, false
+	}
+	return s.Line, true
 }
 
 // ParseWKBPoint decodes a WKB point, which is the common case for places,

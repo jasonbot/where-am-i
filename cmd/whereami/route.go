@@ -1,0 +1,140 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/jscheier/where-am-i/internal/geo"
+	"github.com/jscheier/where-am-i/internal/overture"
+	"github.com/jscheier/where-am-i/internal/where"
+)
+
+func runRoute(args []string) error {
+	fs := flag.NewFlagSet("route", flag.ExitOnError)
+	from := fs.String("from", "", "lat,lon of the start")
+	to := fs.String("to", "", "lat,lon of the destination")
+	mode := fs.String("mode", "drive", "walk, bike or drive")
+	bbox := fs.String("bbox", "", "area to extract (default: the two points padded by -pad)")
+	pad := fs.Float64("pad", 0.05, "degrees of padding around the points when -bbox is omitted")
+	workers := fs.Int("workers", 8, "row groups in flight while extracting")
+	parts := fs.String("parts", "", "part cache (default: <cache>/transport)")
+	asJSON := fs.Bool("json", false, "print the route as JSON")
+	debug := fs.Bool("debug", false, "print extraction detail")
+	release := fs.String("release", "", "pin an Overture release")
+	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
+	_ = fs.Parse(args)
+
+	if *from == "" || *to == "" {
+		return fmt.Errorf("-from and -to are required, as lat,lon")
+	}
+	fromLat, fromLon, err := parseLatLon(*from)
+	if err != nil {
+		return err
+	}
+	toLat, toLon, err := parseLatLon(*to)
+	if err != nil {
+		return err
+	}
+
+	var rect geo.Rect
+	if *bbox != "" {
+		if rect, err = parseBBox(*bbox); err != nil {
+			return err
+		}
+	} else {
+		rect = geo.Rect{
+			XMin: minF(fromLon, toLon) - *pad, XMax: maxF(fromLon, toLon) + *pad,
+			YMin: minF(fromLat, toLat) - *pad, YMax: maxF(fromLat, toLat) + *pad,
+		}
+	}
+
+	f := overture.NewFetcher(overture.FetchOptions{BlockSize: 1 << 20, Dir: *disk, MaxGlobal: *workers * 2})
+	svc := &where.Service{Cat: newCatalog(*release), Fetch: f, IndexDir: cacheDir()}
+	if *debug {
+		svc.Debug = func(format string, a ...any) { fmt.Fprintf(os.Stderr, "  · "+format+"\n", a...) }
+	}
+	pd := *parts
+	if pd == "" {
+		pd = cacheDir() + "/transport"
+	}
+	net, err := svc.ExtractNetwork(rect, pd, *workers)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "%s: %d segments, %d connectors, %s\n",
+		rect2str(rect), len(net.Segments), len(net.Connectors), net.Stats)
+
+	g, names := where.BuildGraph(net, where.Mode(*mode))
+	fmt.Fprintf(os.Stderr, "graph: %d nodes for mode %s\n", len(g.Nodes), *mode)
+	if len(g.Nodes) == 0 {
+		return fmt.Errorf("no %s network in that area", *mode)
+	}
+	fromNode, fromSnap := g.Nearest(fromLon, fromLat)
+	toNode, toSnap := g.Nearest(toLon, toLat)
+	rt := g.FindRoute(fromNode, toNode, where.Mode(*mode), names)
+	rt.SnapFrom = fromSnap
+	rt.SnapTo = toSnap
+	if rt.Meters == 0 {
+		return fmt.Errorf("no route found (snapped %.0f m and %.0f m from the ends)", fromSnap, toSnap)
+	}
+
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", " ")
+		return enc.Encode(rt)
+	}
+	fmt.Printf("%s route: %.0f m, %.1f min, %d nodes (snapped %.0f m / %.0f m)\n",
+		rt.Mode, rt.Meters, rt.Seconds/60, rt.Nodes, rt.SnapFrom, rt.SnapTo)
+	shown := 0
+	for _, leg := range rt.Legs {
+		if leg.Meters < 5 {
+			continue
+		}
+		name := leg.Name
+		if name == "" {
+			name = "(unnamed)"
+		}
+		fmt.Printf("  %6.0f m  %5.1f min  %s\n", leg.Meters, leg.Seconds/60, name)
+		if shown++; shown == 12 {
+			fmt.Println("  …")
+			break
+		}
+	}
+	return nil
+}
+
+func parseLatLon(s string) (lat, lon float64, err error) {
+	parts := strings.Split(s, ",")
+	if len(parts) != 2 {
+		return 0, 0, fmt.Errorf("%q must be lat,lon", s)
+	}
+	if lat, err = strconv.ParseFloat(strings.TrimSpace(parts[0]), 64); err != nil {
+		return 0, 0, err
+	}
+	if lon, err = strconv.ParseFloat(strings.TrimSpace(parts[1]), 64); err != nil {
+		return 0, 0, err
+	}
+	return lat, lon, nil
+}
+
+func rect2str(r geo.Rect) string {
+	return fmt.Sprintf("[%.3f,%.3f,%.3f,%.3f]", r.XMin, r.YMin, r.XMax, r.YMax)
+}
+
+func minF(a, b float64) float64 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func maxF(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
+}
