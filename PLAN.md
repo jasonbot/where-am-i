@@ -282,7 +282,12 @@ Dependencies (all pure Go, no CGO):
    containment; label chain. Measured: cold 4.2 s / 6.8 MB (points only),
    5.5 s / 7.9 MB (with polygons), warm 250–320 ms, and the answer is right in
    Portland, Chicago and Berlin.
-3. **poi (1 day).** Radius and polygon, taxonomy filter.
+3. **poi — done.** Radius and polygon (GeoJSON, holes included), category filter
+   over `basic_category`/`taxonomy.primary`/`taxonomy.hierarchy`, `operating_status`
+   and confidence filters, `-detail` for the expensive contact columns. Measured:
+   300 m warm 270 ms / 0 GET, 300 m cold 8.1 MB, 5 km cold 12.6 MB over 7 row
+   groups. `places.pmtiles` needs no visit: its tiles exist only at z14 and one
+   is 4.97 MB, against 3.15 MB for a pruned parquet row group.
 4. **reverse + geocode (1.5 days).** Nearest-address, address parser, name index.
 5. **Transports + docs (½ day).** REST, MCP stdio, `whereami mcp` in a client
    config, README with the four examples.

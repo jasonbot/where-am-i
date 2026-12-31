@@ -33,6 +33,8 @@ func main() {
 		err = runBench(os.Args[2:])
 	case "info":
 		err = runInfo(os.Args[2:])
+	case "poi":
+		err = runPOI(os.Args[2:])
 	case "tile":
 		err = runTile(os.Args[2:])
 	case "whoami":
@@ -57,6 +59,7 @@ func usage() {
 
 commands:
   whoami   report the administrative chain around a fix
+  poi      search places by radius or polygon, filtered by category
   bench    time one point-radius POI query end to end (cold, then warm)
   info     list parquet parts for a theme/type and their extents
   tile     dump a theme's PMTiles tile for a point, zoom by zoom

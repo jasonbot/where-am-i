@@ -3,8 +3,8 @@
 Answer "where am I?" from [Overture Maps](https://overturemaps.org) data, exposed
 as a REST service and as a stdio MCP server. Plan: [PLAN.md](PLAN.md).
 
-Status: `whoami` works end to end, on both data paths. Geocode, reverse geocode
-and POI search are next.
+Status: `whoami` and `poi` work. Reverse geocode and geocode are next, then the
+REST and MCP transports.
 
 ## The one interesting bit
 
@@ -99,6 +99,53 @@ make whoami one ~150 KB request, cold.
   at 1 MiB and 64 KiB would otherwise swap halves of a tile (this one showed up
   as a gzip error mid-stream, because the bytes really were from the wrong blocks).
 
+## POI search
+
+```sh
+$ ./whereami poi -radius 300 -category restaurant -limit 5
+5 places within 300 m of 45.52310,-122.67650 matching [restaurant]:
+       30 m  TRAP Kitchen PDX                 barbecue_restaurant
+       45 m  Holey Smokes Bbq                 restaurant
+       45 m  batter, griddle & drinkery       restaurant
+```
+
+```sh
+$ ./whereami poi -polygon downtown.geojson -category cafe
+6 places inside the polygon matching [cafe]:
+           Marketplace Cafe                 cafe
+           Bijou Cafe                       cafe
+```
+
+- **Radius or polygon.** A GeoJSON `Polygon`/`MultiPolygon` (holes included) is
+  searched by point-in-polygon; a point plus `-radius` by distance out to 50 km.
+- **Categories match the whole taxonomy.** `restaurant` finds a
+  `barbecue_restaurant`, and `food_and_drink` finds both, because the filter
+  checks `basic_category`, `taxonomy.primary` and every level of
+  `taxonomy.hierarchy`.
+- **`-detail` costs three times the bytes.** Address/website/phone are repeated
+  text columns that live in their own pages, so they are opt-in: 8.1 MB read
+  with detail on, 8.1 MB total for the same row group with it off (both are
+  dominated by the 5 MB footer).
+- `-open` filters to `operating_status = open`, `-min-conf` drops low-confidence
+  places, `-json` prints the same `api.POIResult` the REST and MCP surfaces will.
+
+Measured, Portland, cold cache:
+
+| query | row groups | GETs | bytes | time |
+|---|---|---|---|---|
+| 300 m radius, category, warm | 1 / 512 | 0 | 0 | 270 ms |
+| 300 m radius, cold | 1 / 512 | 6 | 8.1 MB | 11.7 s |
+| 5 km radius, cold | 7 / 512 | 12 | 12.6 MB | 13.4 s |
+| 5 km radius, warm | 7 / 512 | 0 | 0 | 890 ms |
+
+The cold numbers move with the link (the footer alone has been anywhere between
+0.9 s and 8.8 s); the row-group counts and byte totals do not.
+
+`places.pmtiles` is not the cheaper path here, even though it is for divisions:
+its tiles exist only at z14, and one z14 tile is **4.97 MB** (5 106 places in
+downtown Portland) against 3.15 MB for a pruned parquet row group. Parquet stays
+for POI.
+
 ### Inspecting a tile
 
 ```sh
@@ -129,7 +176,7 @@ Flags for `bench`: `-release` (pin a release, default tracks `latest`),
 ## Layout
 
 ```
-cmd/whereami          whoami / tile / bench / info / version
+cmd/whereami          whoami / poi / tile / bench / info / version
 internal/overture     catalog.go  STAC: release, items, parquet + PMTiles URLs
                       fetch.go    ranged ReaderAt: blocks, coalescing, caches
                       parquet.go  footer, row-group bbox stats, pruning
@@ -137,7 +184,7 @@ internal/overture     catalog.go  STAC: release, items, parquet + PMTiles URLs
 internal/pmtiles      PMTiles v3: header, Hilbert TileID, directories, tiles
 internal/mvt          Mapbox vector tiles: protobuf, geometry commands
 internal/geo          Rect, haversine, WKB parse, point-in-polygon
-internal/where        whoami: the points pass and the containment pass
+internal/where        whoami: points pass + containment; poi: radius, polygon, categories
 internal/api          request/response types shared by REST and MCP
 ```
 
@@ -159,7 +206,9 @@ entries from different block sizes never mix.
 
 `internal/where` tests the merge rules (a containing polygon beats a nearby
 point, coarse levels take the larger overlapping polygon and fine levels the
-smaller, the label names only what you are inside, finest first). Two opt-in
+smaller, the label names only what you are inside, finest first) and the POI
+rules (category and hierarchy matching, GeoJSON polygons with holes,
+multi-polygons, area defaults and limits). Two opt-in
 tests check the network paths against a saved blob:
 
 ```sh

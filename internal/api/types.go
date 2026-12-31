@@ -102,6 +102,9 @@ type POIRequest struct {
 	Limit         int             `json:"limit,omitempty"`
 	OpenOnly      bool            `json:"open_only,omitempty" jsonschema:"only places whose operating_status is open"`
 	MinConfidence float64         `json:"min_confidence,omitempty"`
+	// Detail reads the contact and address columns, which roughly triples the
+	// bytes a query costs. Off by default.
+	Detail bool `json:"detail,omitempty" jsonschema:"also return address, website and phone"`
 }
 
 // POIHit is one place.
