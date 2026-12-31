@@ -13,6 +13,17 @@ import (
 	"github.com/jscheier/where-am-i/internal/where"
 )
 
+// parseLangList splits a comma-separated language preference list.
+func parseLangList(s string) []string {
+	var out []string
+	for _, p := range splitCommas(s) {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func newService(release string, block int64, disk string, debug bool) (*where.Service, *overture.Fetcher, *overture.Fetcher) {
 	f := overture.NewFetcher(overture.FetchOptions{BlockSize: block, Dir: disk})
 	af := overture.NewFetcher(overture.FetchOptions{BlockSize: 128 << 10, Dir: disk})
@@ -80,6 +91,7 @@ func runGeocode(args []string) error {
 	lon := fs.Float64("lon", 1e9, "focus longitude (optional)")
 	radius := fs.Float64("radius", 25000, "search radius around the focus, meters")
 	limit := fs.Int("limit", 5, "results to print")
+	lang := fs.String("lang", "", "preferred name languages, e.g. ml or ml,zh-Hans (place names only)")
 	asJSON := fs.Bool("json", false, "print the api.GeocodeResult as JSON")
 	debug := fs.Bool("debug", false, "print one line per phase")
 	release := fs.String("release", "", "pin an Overture release")
@@ -87,7 +99,7 @@ func runGeocode(args []string) error {
 	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
 	_ = fs.Parse(args)
 
-	req := api.GeocodeRequest{Query: *q, Limit: *limit, Radius: *radius}
+	req := api.GeocodeRequest{Query: *q, Limit: *limit, Radius: *radius, Lang: *lang}
 	if *lat < 1e8 && *lon < 1e8 {
 		req.Focus = &api.Point{Lon: *lon, Lat: *lat}
 	}
@@ -119,6 +131,7 @@ func runIndex(args []string) error {
 	release := fs.String("release", "", "pin an Overture release")
 	block := fs.Int64("block", 1<<20, "fetch block size in bytes")
 	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
+	langs := fs.String("languages", "en", "comma-separated language tags to keep localized names for, e.g. en,ml,zh-Hans")
 	_ = fs.Parse(args)
 
 	svc, _, _ := newService(*release, *block, *disk, false)
@@ -128,7 +141,8 @@ func runIndex(args []string) error {
 	}
 	path := where.IndexPath(cacheDir(), rel)
 	t0 := time.Now()
-	n, err := svc.BuildNameIndex(path, rel, func(done, total int) {
+	want := parseLangList(*langs)
+	n, err := svc.BuildNameIndex(path, rel, want, func(done, total int) {
 		if done%16 == 0 || done == total {
 			fmt.Fprintf(os.Stderr, "  %d/%d row groups  %s\n", done, total, time.Since(t0).Round(time.Second))
 		}
@@ -140,7 +154,7 @@ func runIndex(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("indexed %d divisions from %s in %s -> %s (%.1f MB)\n",
-		n, rel, time.Since(t0).Round(time.Second), path, float64(st.Size())/1e6)
+	fmt.Printf("indexed %d divisions from %s in %s (languages %v) -> %s (%.1f MB)\n",
+		n, rel, time.Since(t0).Round(time.Second), want, path, float64(st.Size())/1e6)
 	return nil
 }

@@ -45,7 +45,7 @@ func Handler(svc Service) http.Handler {
 	})
 	mux.HandleFunc("GET /v1/geocode", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		req := GeocodeRequest{Query: q.Get("q"), Limit: int(atof(q.Get("limit")))}
+		req := GeocodeRequest{Query: q.Get("q"), Limit: int(atof(q.Get("limit"))), Lang: q.Get("lang")}
 		if q.Get("radius_m") != "" {
 			req.Radius = atof(q.Get("radius_m"))
 		}

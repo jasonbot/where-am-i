@@ -238,9 +238,23 @@ What the data actually holds, for the three references:
 | California (region) | ~200, incl. `ml`, `zh-Hant-HK` vs `zh-Hant-TW`, `pt-BR` vs `pt-PT` |
 | Redlands (city) | `ko`, `zh`, `sr-Cyrl`, `uk`, `ja` |
 
-The same parameter is `?lang=ml` on `/v1/whoami` and `lang` on the `where_am_i`
-MCP tool. Place names from the division name index are not localized yet: the
-index stores one name per division, so `geocode` answers in the primary name.
+The same parameter is `?lang=ml` on `/v1/whoami` and `/v1/geocode`, and `lang`
+on the `where_am_i` and `geocode` MCP tools.
+
+`geocode` is localized too, for the languages the index was built with:
+
+```sh
+$ ./whereami index -languages en,ml,zh-Hans,es      # 14 s, 433 MB
+$ ./whereami geocode -q Kuthuparamba -lang ml
+  0.50  admin        കൂത്തുപറമ്പ്, IN                          11.82979,75.56531
+$ ./whereami geocode -q "കൂത്തുപറമ്പ്"                  # and searched in Malayalam
+  0.50  admin        Koothuparamba, IN                        11.82979,75.56531
+```
+
+Translations are bounded by construction: the index stores names only for the
+tags you ask for, so `-languages en,ml,zh-Hans,es` costs 433 MB against 356 MB
+for English alone. A query in Malayalam that matches no primary name falls back
+to scanning the stored localized names.
 
 ## Reverse geocode
 

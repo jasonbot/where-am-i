@@ -291,11 +291,17 @@ Dependencies (all pure Go, no CGO):
   BCP-47-ish tags (`ml`, `zh-Hans`, `pt-BR`, `zh-Hant-HK`); `whoami -lang ml`
   answers കണ്ണൂര്‍ ജില്ല, കേരളം, ഇന്ത്യ for Kuthuparamba. Every division reports
   `name_lang` so callers see where it fell back.
-- **Name index** — mapped instead of read, and records hold offsets rather than
-  strings: a geocode used to peak at 1.04 GB RSS, now 588 MB, and a lookup takes
-  150 ms instead of 1 s. The remaining cost is the load pass touching every
-  page; the fix is a fixed-size record table in the file so the map can be
-  sliced instead of walked.
+- **Name index** — v3 layout: header, a fixed-size record table (32 bytes per
+  record: four offsets and two coordinates), then the string blob. Loading is
+  now slicing the mapping instead of walking 3.58 M entries, so an exact or
+  prefix geocode peaks at **20 MB RSS** (it was 1.04 GB when the file was read
+  and every string copied). Only a query that falls back to the whole-index
+  substring or localized-name scan pulls the blob through the page cache, and
+  that shows up as ~446 MB of *file-backed, reclaimable* pages rather than heap.
+- **Localized names in the index** — `index -languages en,ml,zh-Hans,es` stores
+  those tags per division (bounded by construction: 433 MB against 356 MB for
+  English alone), `geocode -lang ml` labels the hit കൂത്തുപറമ്പ്, and a Malayalam
+  query finds the place even though the primary name is English.
 
 ## 6. Milestones
 

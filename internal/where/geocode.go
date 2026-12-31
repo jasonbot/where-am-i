@@ -29,9 +29,16 @@ func (s *Service) Geocode(ctx context.Context, req api.GeocodeRequest) (api.Geoc
 	res := api.GeocodeResult{Query: q, Release: rel}
 
 	// Division names: fast, worldwide, no scope needed.
+	langs := parseLanguages(req.Lang)
 	if idx, err := s.nameIndex(); err == nil {
 		for _, e := range idx.Lookup(q, limit) {
 			name, country := idx.Name(e), idx.Country(e)
+			nameLang := ""
+			if len(langs) > 0 {
+				if n, l := idx.Localized(e, langs); n != "" {
+					name, nameLang = n, l
+				}
+			}
 			label := name
 			if country != "" {
 				label += ", " + country
@@ -39,7 +46,7 @@ func (s *Service) Geocode(ctx context.Context, req api.GeocodeRequest) (api.Geoc
 			res.Hits = append(res.Hits, api.GeocodeHit{
 				Label: label, Point: api.Point{Lon: e.lon, Lat: e.lat},
 				Score: scoreName(q, idx.Norm(e)), Scope: "admin", GERS: idx.ID(e),
-				Components: map[string]string{"subtype": idx.Subtype(e), "country": country},
+				Components: map[string]string{"subtype": idx.Subtype(e), "country": country, "name_lang": nameLang},
 			})
 		}
 	}

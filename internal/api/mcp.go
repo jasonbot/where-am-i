@@ -27,6 +27,7 @@ type ReverseInput struct {
 
 type GeocodeInput struct {
 	Query  string   `json:"q" jsonschema:"a place name or an address, e.g. Kuthuparamba, or 599 MacArthur Blvd, San Leandro, CA"`
+	Lang   string   `json:"lang,omitempty" jsonschema:"preferred name languages, comma separated, e.g. ml,en"`
 	Lat    *float64 `json:"lat,omitempty" jsonschema:"focus latitude, to search addresses near a point"`
 	Lon    *float64 `json:"lon,omitempty" jsonschema:"focus longitude"`
 	Radius float64  `json:"radius_m,omitempty" jsonschema:"search radius around the focus, default 25000 m"`
@@ -79,7 +80,7 @@ func MCPServer(svc Service) *mcp.Server {
 		Name:        "geocode",
 		Description: "Resolve a place name or street address to coordinates. Place names work worldwide; street addresses need a focus point near them.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in GeocodeInput) (*mcp.CallToolResult, GeocodeResult, error) {
-		req := GeocodeRequest{Query: in.Query, Radius: in.Radius, Limit: in.Limit}
+		req := GeocodeRequest{Query: in.Query, Radius: in.Radius, Limit: in.Limit, Lang: in.Lang}
 		if in.Lat != nil && in.Lon != nil {
 			req.Focus = &Point{Lon: *in.Lon, Lat: *in.Lat}
 		}

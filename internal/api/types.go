@@ -33,6 +33,9 @@ type GeocodeRequest struct {
 	Focus  *Point  `json:"focus,omitempty" jsonschema:"optional point to bias and scope the search"`
 	Limit  int     `json:"limit,omitempty"`
 	Radius float64 `json:"radius_m,omitempty" jsonschema:"search radius around focus, default 25000"`
+	// Lang is a preference list of name languages, e.g. "ml,en". It only applies
+	// to place names, and only for the languages the index was built with.
+	Lang string `json:"lang,omitempty" jsonschema:"preferred name languages, comma separated, e.g. ml,en"`
 }
 
 // GeocodeHit is one resolved location.
