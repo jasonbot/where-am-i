@@ -332,6 +332,35 @@ $ ./whereami stats -lat 37.738478 -lon -122.144079 -radius 300
   automotive_repair            2
 ```
 
+### Buffers adapt to the distance, not to a constant
+
+A buffered point is a circle, and a circle in GeoJSON is a polygon — so the only
+question is how many segments, and the answer should depend on the radius. The
+chord error is `r·(1−cos(π/(4q)))` for `q` segments per quadrant, so `q` follows
+from the tolerance:
+
+| buffer | tolerance | segments/quadrant | points | area | error |
+|---|---|---|---|---|---|
+| 1 m | 1 m (loose) | 1 | 5 | 2 m² (square) | 36% short |
+| 1 m | 0.5% (default) | 8 | 33 | 3.1 m² | 0.7% short |
+| 1 mi (1609 m) | 1 m | 23 | 93 | 8.13 km² | 0.02% short |
+| 1 mi line, 1 mi buffer | 1 m | 23 | 111 | 39.75 km² | end caps and joins |
+
+```sh
+$ ./whereami analyze -lat 37.738478 -lon -122.144079 -buffer 1 -tolerance 1
+buffer: 2 m2  6 m perimeter  5 vertices  within 1.00 m of a true circle
+
+$ ./whereami analyze -lat 37.738478 -lon -122.144079 -buffer 1609 -tolerance 1
+buffer: 8126888 m2 (8.1269 km2)  10108 m  93 vertices  within 1.00 m
+```
+
+The default is 0.5% of the radius, which is 8 segments per quadrant at *any*
+scale — 33 points and 0.7% area error whether you buffer 1 m or 5 km — so an
+agent can ignore the parameter. Pass `tolerance_m` (or `-tolerance`) when you
+want fewer vertices: `tolerance_m` at or above the radius is a 4-point square.
+The segment count is capped at 64 per quadrant (256 points); past that the
+polygon is finer than the data behind it.
+
 Operations that work today: **buffer** (metres), **clip/intersect**, **union**,
 **difference**, **simplify**, **area**, **perimeter/length**, **envelope**,
 **centroid**, **point-in-polygon** (POI polygon search, whoami containment),

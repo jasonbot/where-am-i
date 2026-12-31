@@ -161,8 +161,11 @@ type GeometryRequest struct {
 	B          json.RawMessage `json:"b,omitempty" jsonschema:"second geometry, for intersect/union/difference"`
 	BRef       string          `json:"b_ref,omitempty" jsonschema:"reference to a second geometry returned earlier"`
 	Meters     float64         `json:"meters,omitempty" jsonschema:"buffer distance or simplify tolerance, in meters"`
-	HintLat    *float64        `json:"hint_lat,omitempty" jsonschema:"the feature's latitude; required with any id"`
-	HintLon    *float64        `json:"hint_lon,omitempty" jsonschema:"the feature's longitude; required with any id"`
+	// ToleranceM is how far the buffer polygon may cut inside the true circle.
+	// Zero uses 1% of the buffer distance, which keeps segment counts scale-free.
+	ToleranceM float64  `json:"tolerance_m,omitempty" jsonschema:"max deviation from a true circle, in meters; default 0.5% of the buffer distance"`
+	HintLat    *float64 `json:"hint_lat,omitempty" jsonschema:"the feature's latitude; required with any id"`
+	HintLon    *float64 `json:"hint_lon,omitempty" jsonschema:"the feature's longitude; required with any id"`
 }
 
 // GeometryResult carries the resulting geometry and its measurements.
@@ -176,8 +179,12 @@ type GeometryResult struct {
 	// Ref identifies this geometry, so the next call can pass it instead of
 	// sending the GeoJSON again.
 	Ref string `json:"ref,omitempty"`
-	// Source says where A came from: geojson, ref or division.
+	// Source says where A came from: geojson, ref, division, place or address.
 	Source string `json:"source,omitempty"`
+	// Vertices is the number of coordinates in the result, and ToleranceM the
+	// deviation a buffer was built to (0 when the op is not a buffer).
+	Vertices   int     `json:"vertices,omitempty"`
+	ToleranceM float64 `json:"tolerance_m,omitempty"`
 }
 
 // StatsRequest counts features inside an area.

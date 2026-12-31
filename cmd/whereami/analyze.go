@@ -23,6 +23,7 @@ func runAnalyze(args []string) error {
 	place := fs.String("place", "", "GERS place id to use as A (needs -lat/-lon as a hint)")
 	address := fs.String("address", "", "address id to use as A (needs -lat/-lon as a hint)")
 	meters := fs.Float64("meters", 0, "buffer distance or simplify tolerance, in meters")
+	tolerance := fs.Float64("tolerance", 0, "max deviation of a buffer from a true circle, meters (default 0.5% of the distance)")
 	lat := fs.Float64("lat", 0, "shortcut: build A from a point + -buffer")
 	lon := fs.Float64("lon", 0, "shortcut longitude")
 	buffer := fs.Float64("buffer", 0, "shortcut: buffer this many meters around -lat/-lon")
@@ -52,10 +53,14 @@ func runAnalyze(args []string) error {
 			*op = "buffer"
 			*meters = *buffer
 		}
+		// buffer is also the distance for the op itself
+		if *meters == 0 {
+			*meters = *buffer
+		}
 	default:
 		return fmt.Errorf("give -a file.geojson, or -lat/-lon with -buffer")
 	}
-	req := api.GeometryRequest{Op: *op, A: aRaw, Meters: *meters, ARef: *aRef, BRef: *bRef,
+	req := api.GeometryRequest{Op: *op, A: aRaw, Meters: *meters, ToleranceM: *tolerance, ARef: *aRef, BRef: *bRef,
 		DivisionID: *division, PlaceID: *place, AddressID: *address}
 	if *division != "" || *place != "" || *address != "" {
 		latv, lonv := *lat, *lon
@@ -73,7 +78,7 @@ func runAnalyze(args []string) error {
 	// "-buffer 800 -op intersect" means "intersect the 800 m circle with B", so
 	// the circle is built first and becomes A.
 	if *buffer > 0 && *op != "buffer" {
-		c, err := svc.GeometryOp(context.Background(), api.GeometryRequest{Op: "buffer", A: aRaw, Meters: *buffer})
+		c, err := svc.GeometryOp(context.Background(), api.GeometryRequest{Op: "buffer", A: aRaw, Meters: *buffer, ToleranceM: *tolerance})
 		if err != nil {
 			return err
 		}
@@ -83,8 +88,11 @@ func runAnalyze(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s: %.0f m2 (%.4f km2)  %.0f m perimeter/length  source %s  ref %s\n",
-		res.Op, res.AreaM2, res.AreaM2/1e6, res.LengthM, res.Source, res.Ref)
+	fmt.Printf("%s: %.0f m2 (%.4f km2)  %.0f m perimeter/length  %d vertices", res.Op, res.AreaM2, res.AreaM2/1e6, res.LengthM, res.Vertices)
+	if res.ToleranceM > 0 {
+		fmt.Printf("  within %.2f m of a true circle", res.ToleranceM)
+	}
+	fmt.Printf("  source %s  ref %s\n", res.Source, res.Ref)
 	if res.Empty {
 		fmt.Println("  (empty result)")
 		return nil

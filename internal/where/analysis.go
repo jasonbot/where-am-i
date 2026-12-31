@@ -57,7 +57,7 @@ func (s *Service) GeometryOp(ctx context.Context, req api.GeometryRequest) (api.
 		if req.Meters <= 0 {
 			return api.GeometryResult{}, fmt.Errorf("where: buffer needs meters > 0")
 		}
-		out, err = geom.Buffer(a, req.Meters)
+		out, err = geom.BufferTol(a, req.Meters, req.ToleranceM)
 	case "simplify":
 		out, err = geom.Simplify(a, req.Meters)
 	case "intersect", "intersection", "clip", "union", "difference", "erase":
@@ -83,6 +83,15 @@ func (s *Service) GeometryOp(ctx context.Context, req api.GeometryRequest) (api.
 	res := api.GeometryResult{Op: op, Empty: geom.IsEmpty(out), Source: source}
 	res.AreaM2 = geom.AreaM2(out)
 	res.LengthM = geom.LengthM(out)
+	res.Vertices = out.DumpCoordinates().Length()
+	if op == "buffer" {
+		radius := req.Meters
+		if req.ToleranceM > 0 {
+			res.ToleranceM = req.ToleranceM
+		} else {
+			res.ToleranceM = radius * geom.DefaultTolerance
+		}
+	}
 	minLon, minLat, maxLon, maxLat := geom.Envelope(out)
 	res.BBox = []float64{minLon, minLat, maxLon, maxLat}
 	if !res.Empty {

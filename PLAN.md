@@ -340,6 +340,16 @@ place `gers_id` to its point from the z14 tile, address `gers_id` to its point
 from the address row group. Without a hint there is nothing to look in —
 Overture indexes spatially, so an id alone is a scan over 99 M places.
 
+## 5d. Buffer segment count follows the tolerance
+
+The buffer was a fixed 64-segment circle, which is wrong at both ends: absurd
+detail for a 1 m buffer, and a 12 m error for a 10 km one. The chord error is
+`r·(1−cos(π/(4q)))`, so `q` is solved from a tolerance instead: default 0.5% of
+the radius (8 segments/quadrant, 33 points, 0.7% area error at every scale),
+`tolerance_m ≥ radius` gives a 4-point square, and a mile buffered within a metre
+gets 23 per quadrant. Results report `vertices` and `tolerance_m` so a caller can
+see what it got.
+
 ## 6. Milestones
 
 0. **Spike: done.** Verified range reads, release layout, row-group spatial

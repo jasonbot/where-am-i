@@ -59,6 +59,7 @@ type GeometryInput struct {
 	HintLat    *float64 `json:"hint_lat,omitempty" jsonschema:"the feature's latitude; required with any id"`
 	HintLon    *float64 `json:"hint_lon,omitempty" jsonschema:"the feature's longitude; required with any id"`
 	Meters     float64  `json:"meters,omitempty" jsonschema:"buffer distance or simplify tolerance in metres"`
+	ToleranceM float64  `json:"tolerance_m,omitempty" jsonschema:"max deviation from a true circle in metres; default 0.5% of the buffer distance"`
 }
 
 type StatsInput struct {
@@ -160,7 +161,7 @@ func MCPServer(svc Service) *mcp.Server {
 		Name:        "geometry_op",
 		Description: "Run planar geometry on GeoJSON: buffer a shape by metres, intersect/union/difference two shapes, simplify, or just measure area and perimeter. Use it for 'how big is this', 'clip this to that', 'what is within 500 m of here'.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in GeometryInput) (*mcp.CallToolResult, GeometryResult, error) {
-		req := GeometryRequest{Op: in.Op, ARef: in.ARef, BRef: in.BRef, Meters: in.Meters,
+		req := GeometryRequest{Op: in.Op, ARef: in.ARef, BRef: in.BRef, Meters: in.Meters, ToleranceM: in.ToleranceM,
 			DivisionID: in.DivisionID, PlaceID: in.PlaceID, AddressID: in.AddressID}
 		req.HintLat, req.HintLon = in.HintLat, in.HintLon
 		if in.A != "" {
@@ -173,7 +174,11 @@ func MCPServer(svc Service) *mcp.Server {
 		if err != nil {
 			return errorResult(err), GeometryResult{}, nil
 		}
-		text := fmt.Sprintf("%s: area %.0f m2 (%.4f km2), length %.0f m  ref %s", res.Op, res.AreaM2, res.AreaM2/1e6, res.LengthM, res.Ref)
+		text := fmt.Sprintf("%s: area %.0f m2 (%.4f km2), length %.0f m, %d vertices", res.Op, res.AreaM2, res.AreaM2/1e6, res.LengthM, res.Vertices)
+		if res.ToleranceM > 0 {
+			text += fmt.Sprintf(", within %.2f m of a true circle", res.ToleranceM)
+		}
+		text += "  ref " + res.Ref
 		if res.Empty {
 			text += " — empty result"
 		}

@@ -107,17 +107,81 @@ func centre(g Geometry) geom.Point {
 	return g.Envelope().Center()
 }
 
-// Buffer grows a geometry by a distance in metres.
+// DefaultTolerance is the fraction of the buffer radius the polygon may cut
+// inside the true circle when the caller does not say. 0.5% works out to eight
+// segments per quadrant (a 32-gon, 33 points) and an area within 0.7% of the
+// circle, at any scale.
+const DefaultTolerance = 0.005
+
+// Buffer grows a geometry by a distance in metres, approximating round caps and
+// joins with as few segments as the tolerance allows.
 func Buffer(g Geometry, metres float64) (Geometry, error) {
+	return BufferTol(g, metres, 0)
+}
+
+// BufferTol is Buffer with an explicit tolerance in metres: the polygon may cut
+// the corner of the true circular arc by at most this much. The segment count
+// follows from the geometry of that: a chord subtending angle θ leaves a sagitta
+// of r(1-cos(θ/2)), so with q segments per quadrant the error is
+// r(1-cos(π/(4q))).
+//
+// That is what makes a 1 m buffer 4 or 5 points at a 1 m tolerance while a mile
+// long line buffered by a mile needs ~90, instead of every buffer being the same
+// 64-segment circle.
+func BufferTol(g Geometry, metres, tolerance float64) (Geometry, error) {
 	if metres == 0 {
 		return g, nil
 	}
+	radius := math.Abs(metres)
+	if tolerance <= 0 {
+		tolerance = radius * DefaultTolerance
+	}
+	q := QuadSegments(radius, tolerance)
 	p := newProjection(centre(g))
-	out, err := geom.Buffer(p.forward(g), metres, geom.BufferQuadSegments(16))
+	out, err := geom.Buffer(p.forward(g), metres,
+		geom.BufferQuadSegments(q),
+		geom.BufferEndCapRound(),
+		geom.BufferJoinStyleRound(),
+	)
 	if err != nil {
 		return Geometry{}, fmt.Errorf("geom: buffer: %w", err)
 	}
 	return p.inverse(out), nil
+}
+
+// QuadSegments returns how many segments per quadrant are needed so that the
+// chord error r(1-cos(π/(4q))) stays within tolerance. One quadrant segment is a
+// square (four points); the result is capped at 64 (256 points), past which the
+// polygon is finer than the metre or so of extra detail anyone asks for.
+func QuadSegments(radius, tolerance float64) int {
+	if radius <= 0 || tolerance <= 0 {
+		return 1
+	}
+	if tolerance >= radius {
+		return 1 // even a square cuts the corner by less than the tolerance
+	}
+	// r(1-cos(pi/(4q))) <= tol  =>  q >= pi / (4*acos(1 - tol/r))
+	ratio := 1 - tolerance/radius
+	if ratio <= -1 {
+		return 1
+	}
+	q := math.Pi / (4 * math.Acos(ratio))
+	if q < 1 {
+		q = 1
+	}
+	if q > 64 {
+		q = 64
+	}
+	return int(math.Ceil(q))
+}
+
+// Sagitta is the worst-case distance between the buffered polygon and the true
+// circle, in metres, for a given radius and segment count.
+func Sagitta(radius float64, quadSegments int) float64 {
+	if quadSegments < 1 {
+		quadSegments = 1
+	}
+	return radius * (1 - math.Cos(math.Pi/(4*float64(quadSegments))))
 }
 
 // Intersection, Union and Difference are the planar boolean operations.
