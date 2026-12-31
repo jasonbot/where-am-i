@@ -47,6 +47,8 @@ func main() {
 		err = runWarm(os.Args[2:])
 	case "prune":
 		err = runPrune(os.Args[2:])
+	case "scan":
+		err = runScan(os.Args[2:])
 	case "analyze":
 		err = runAnalyze(os.Args[2:])
 	case "stats":
@@ -80,6 +82,7 @@ commands:
   poi      search places by radius or polygon, filtered by category
   analyze  geometry ops on GeoJSON: buffer, intersect, union, difference, measure
   stats    count places inside an area, by category, with density
+  scan     batch sweep of a region for places by name, resumable per row group
   reverse  nearest addresses plus the admin chain for a fix
   geocode  resolve a place name or address
   index    build the division name index (one pass over the divisions theme)

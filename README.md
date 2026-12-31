@@ -455,6 +455,33 @@ buffer: 49562829 m2 (49.5628 km2)  30381 m  source ref  ref geo_b190be54664e
   Without a hint there is nothing to look in: Overture is indexed spatially, not
   by id, so an id alone means scanning 99 M places. The hint is never guessed.
 
+## Scanning a country
+
+`poi_search` is built for a bounded area: it projects a dozen columns and throws
+most of them away. Finding *every* Denny's in the United States needs the other
+shape — read three columns over the whole country, once, and keep the rows that
+match:
+
+```sh
+$ whereami scan -bbox -125,24,-66,50 -name "denny's,dennys,la quinta" \
+    -parts ~/.cache/whereami/scan/places -workers 8 -out us.json
+   1952/1952 row groups scanned (0 from cache), 4585 matches, 2678.1 MB, 5m20s
+```
+
+- **Resumable per row group.** Each row group's matches are cached as a part
+  file, including "scanned, found nothing", so an interrupted sweep continues
+  instead of restarting. A second run is a merge of the parts.
+- **Several patterns per pass**, tagged in the output, so Denny's and La Quinta
+  cost one sweep rather than two.
+- **Same data, 15× cheaper than box queries** for this job: the DFW box took
+  101 s and 89 MB per chain through `poi_search`, and 13.6 s and 87 MB for both
+  chains through `scan`.
+- Measured cost for the whole US: 1 974 row groups, 2.7 GB, ~6 minutes at
+  8.4 MB/s with 8 workers.
+
+Worked example, with numbers and caveats: [docs/dennys-la-quinta.md](docs/dennys-la-quinta.md)
+(101 Denny's/La Quinta pairs within 250 m, median 94 m).
+
 ## REST and MCP
 
 ```sh
