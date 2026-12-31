@@ -548,6 +548,10 @@ function weight(t) {
 }
 ```
 
+Runnable copies live in `examples/weights/`: `no-left-turns.js`,
+`left-turn-budget.js` (per-path state) and `downtown-budget.js` (a metre budget
+over an area).
+
 `t` carries `metres`, `seconds`, `class`, `name`, `from`/`to` as `[lon, lat]`,
 the previous edge's `prev_class`/`prev_name`, and `turn_deg` — signed, positive
 to the right. Taylor's Bar and Grill to The Flamingo, Redlands:
