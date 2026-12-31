@@ -482,17 +482,40 @@ free-flow at posted class speeds with no turn penalties, no traffic signals and
 no crossing delays, so driving comes out ~2× optimistic downtown and walking
 ~10% fast. Those penalties are the next piece of work, not a bug in the search.
 
-Extraction is cached per row group, so the first call for an area reads its
-segments and connectors and every later call — including graph rebuilds while
-tuning the cost model — reads nothing:
+### It pulls the road it needs, as it needs it
 
-```
-[-122.702,45.495,-122.658,45.543]: 11106 segments, 18208 connectors, 5 segment + 2 connector row groups, 0.0 MB, 366ms
+A bbox up front is a guess: too small and there is no path, too big and it reads
+a city it never touches. So `route` is on-demand by default — it loads the row
+groups around both ends, runs A*, and when there is no path it widens around the
+*six settled nodes that came closest to the destination* and tries again. One
+frontier is not enough: a single one can sit behind a river with no bridge for
+kilometres.
+
+```sh
+$ whereami route -from 45.5231,-122.6817 -to 45.5005,-122.4300 -mode drive
+on demand: 4 loads, 190046 segments, 246558 nodes, 0.0 MB, 7.1s
+  widened at [45.4061,-122.6038]
+drive route: 23058 m, 21.4 min, 169 nodes (snapped 47 m / 33 m)
 ```
 
-Limits: no turn restrictions yet (`prohibited_transitions` is in the data, not
-in the router), no elevation, no transit, and one bbox at a time — a country
-needs contraction hierarchies, which is where a library would come in.
+Every row group read is kept as a part file, so the next route that touches the
+same ground reads nothing: **17 s cold, 7 s warm** for the same 26 km trip, and
+3.8 s once the graph build dominates. Snapping tries the three nearest nodes at
+each end, because the closest node to a point in a parking lot can be a
+three-node footway island.
+
+`-bbox` still exists when you want an area extracted up front.
+
+Limits, measured rather than guessed:
+
+- **Bike does not always connect.** Across Portland → Gresham the car and foot
+  networks join up and the bike graph does not, even after widening 15 times and
+  allowing trunk roads and footways at walking pace — the bike-permitted
+  crossing through that corridor is missing in the data (or in my class set,
+  which is honest hand-waving either way). City-scale bike routes work.
+- No turn restrictions yet (`prohibited_transitions` is in the data, not in the
+  router), no elevation, no transit, no access-restriction time windows, and one
+  query at a time — a country needs contraction hierarchies.
 
 ## Scanning a country
 

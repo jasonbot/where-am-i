@@ -22,6 +22,8 @@ func runRoute(args []string) error {
 	pad := fs.Float64("pad", 0.05, "degrees of padding around the points when -bbox is omitted")
 	workers := fs.Int("workers", 8, "row groups in flight while extracting")
 	parts := fs.String("parts", "", "part cache (default: <cache>/transport)")
+	onDemand := fs.Bool("on-demand", true, "pull only the row groups the search needs (default); -bbox extracts an area up front instead")
+	loads := fs.Int("loads", 12, "on-demand: maximum row-group loads before giving up")
 	asJSON := fs.Bool("json", false, "print the route as JSON")
 	debug := fs.Bool("debug", false, "print extraction detail")
 	release := fs.String("release", "", "pin an Overture release")
@@ -45,11 +47,6 @@ func runRoute(args []string) error {
 		if rect, err = parseBBox(*bbox); err != nil {
 			return err
 		}
-	} else {
-		rect = geo.Rect{
-			XMin: minF(fromLon, toLon) - *pad, XMax: maxF(fromLon, toLon) + *pad,
-			YMin: minF(fromLat, toLat) - *pad, YMax: maxF(fromLat, toLat) + *pad,
-		}
 	}
 
 	f := overture.NewFetcher(overture.FetchOptions{BlockSize: 1 << 20, Dir: *disk, MaxGlobal: *workers * 2})
@@ -61,25 +58,46 @@ func runRoute(args []string) error {
 	if pd == "" {
 		pd = cacheDir() + "/transport"
 	}
-	net, err := svc.ExtractNetwork(rect, pd, *workers)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(os.Stderr, "%s: %d segments, %d connectors, %s\n",
-		rect2str(rect), len(net.Segments), len(net.Connectors), net.Stats)
 
-	g, names := where.BuildGraph(net, where.Mode(*mode))
-	fmt.Fprintf(os.Stderr, "graph: %d nodes for mode %s\n", len(g.Nodes), *mode)
-	if len(g.Nodes) == 0 {
-		return fmt.Errorf("no %s network in that area", *mode)
-	}
-	fromNode, fromSnap := g.Nearest(fromLon, fromLat)
-	toNode, toSnap := g.Nearest(toLon, toLat)
-	rt := g.FindRoute(fromNode, toNode, where.Mode(*mode), names)
-	rt.SnapFrom = fromSnap
-	rt.SnapTo = toSnap
-	if rt.Meters == 0 {
-		return fmt.Errorf("no route found (snapped %.0f m and %.0f m from the ends)", fromSnap, toSnap)
+	var rt where.Route
+	if *bbox == "" && *onDemand {
+		// Best effort: pull the row groups around both ends, then widen around
+		// whichever node came closest to the destination until a path exists.
+		r := svc.NewRouter(where.RouterOptions{Mode: where.Mode(*mode), PartsDir: pd, Workers: *workers, MaxLoads: *loads})
+		if rt, err = r.Route(fromLon, fromLat, toLon, toLat); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "on demand: %s\n", r.Stats)
+		if len(r.Stats.Widened) > 0 {
+			fmt.Fprintf(os.Stderr, "  widened at %v\n", r.Stats.Widened)
+		}
+	} else {
+		rect = geo.Rect{
+			XMin: minF(fromLon, toLon) - *pad, XMax: maxF(fromLon, toLon) + *pad,
+			YMin: minF(fromLat, toLat) - *pad, YMax: maxF(fromLat, toLat) + *pad,
+		}
+		if *bbox != "" {
+			if rect, err = parseBBox(*bbox); err != nil {
+				return err
+			}
+		}
+		net, err := svc.ExtractNetwork(rect, pd, *workers)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "%s: %d segments, %d connectors, %s\n",
+			rect2str(rect), len(net.Segments), len(net.Connectors), net.Stats)
+		g, names := where.BuildGraph(net, where.Mode(*mode))
+		if len(g.Nodes) == 0 {
+			return fmt.Errorf("no %s network in that area", *mode)
+		}
+		fromNode, fromSnap := g.Nearest(fromLon, fromLat)
+		toNode, toSnap := g.Nearest(toLon, toLat)
+		rt = g.FindRoute(fromNode, toNode, where.Mode(*mode), names)
+		rt.SnapFrom, rt.SnapTo = fromSnap, toSnap
+		if rt.Meters == 0 {
+			return fmt.Errorf("no route found (snapped %.0f m and %.0f m from the ends)", fromSnap, toSnap)
+		}
 	}
 
 	if *asJSON {

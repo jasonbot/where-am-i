@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -376,9 +377,19 @@ func modeAllows(m Mode, class string) (bool, float64) {
 		return true, 1.4
 	case ModeBike:
 		switch class {
-		case "motorway", "motorway_link", "trunk", "trunk_link", "steps", "footway", "pedestrian":
+		case "motorway", "motorway_link":
 			return false, 0
+		case "trunk", "trunk_link":
+			// Many US arterials tagged trunk are ridden; the alternative is
+			// losing crossings entirely.
+			return true, 4.5
+		case "footway", "pedestrian", "steps":
+			// A bike can be walked down these, so they are passable at walking
+			// pace rather than excluded: excluding them cuts the network apart at
+			// every footbridge and plaza.
+			return true, 1.4
 		}
+		// 16 km/h.
 		return true, 4.5
 	case ModeDrive:
 		if s, ok := classSpeed[class]; ok {
@@ -457,14 +468,45 @@ func polylineMeters(line [][2]float64) float64 {
 
 // Nearest returns the node closest to a point.
 func (g *Graph) Nearest(lon, lat float64) (int, float64) {
-	best, bestD := -1, math.Inf(1)
+	nodes, dists := g.NearestN(lon, lat, 1)
+	if len(nodes) == 0 {
+		return -1, dists[0]
+	}
+	return nodes[0], dists[0]
+}
+
+// NearestN returns the n closest nodes with their distances. Snapping to the
+// single closest node is not enough: at the edge of a parking lot the closest
+// node can be a three-node footway island, and the route then looks impossible
+// when a road is 20 m away.
+func (g *Graph) NearestN(lon, lat float64, n int) ([]int, []float64) {
+	if n <= 0 {
+		n = 1
+	}
+	type cand struct {
+		node int
+		dist float64
+	}
+	best := make([]cand, 0, n)
 	for i, xy := range g.XY {
 		d := geo.DistanceM(lon, lat, xy[0], xy[1])
-		if d < bestD {
-			best, bestD = i, d
+		if len(best) == n && d >= best[len(best)-1].dist {
+			continue
+		}
+		best = append(best, cand{node: i, dist: d})
+		for j := len(best) - 1; j > 0 && best[j].dist < best[j-1].dist; j-- {
+			best[j], best[j-1] = best[j-1], best[j]
+		}
+		if len(best) > n {
+			best = best[:n]
 		}
 	}
-	return best, bestD
+	nodes := make([]int, len(best))
+	dists := make([]float64, len(best))
+	for i, c := range best {
+		nodes[i], dists[i] = c.node, c.dist
+	}
+	return nodes, dists
 }
 
 // Route is the result of a shortest-path search.
@@ -489,8 +531,18 @@ type RouteLeg struct {
 // fastest speed, which is admissible: no edge can beat a straight line at the
 // speed limit of the fastest class.
 func (g *Graph) FindRoute(from, to int, mode Mode, names SegNames) Route {
+	rt, _ := g.FindRouteWithFrontier(from, to, mode, names)
+	return rt
+}
+
+// FindRouteWithFrontier is FindRoute, and also reports the settled nodes that
+// came closest to the destination, best first. When there is no path — because
+// the network has not been pulled yet — those are where to widen the search;
+// one node is not enough, because a single frontier can sit behind a river with
+// no bridge for kilometres.
+func (g *Graph) FindRouteWithFrontier(from, to int, mode Mode, names SegNames) (Route, []int) {
 	if from < 0 || to < 0 || from == to {
-		return Route{}
+		return Route{}, nil
 	}
 	fastest := 1.4
 	switch mode {
@@ -515,10 +567,22 @@ func (g *Graph) FindRoute(from, to int, mode Mode, names SegNames) Route {
 	gScore[from] = 0
 	open := &nodeHeap{{node: from, f: h(from)}}
 
+	// The settled nodes closest to the destination, for the widening loop.
+	var frontier []int
+	frontierH := math.Inf(1)
 	for open.Len() > 0 {
 		cur := heapPop(open)
 		if done[cur.node] {
 			continue
+		}
+		if hh := h(cur.node); hh < frontierH*1.5 || len(frontier) < 8 {
+			frontier = append(frontier, cur.node)
+			if hh < frontierH {
+				frontierH = hh
+			}
+			if len(frontier) > 8 {
+				frontier = frontier[1:]
+			}
 		}
 		if cur.node == to {
 			break
@@ -538,7 +602,7 @@ func (g *Graph) FindRoute(from, to int, mode Mode, names SegNames) Route {
 		}
 	}
 	if math.IsInf(gScore[to], 1) {
-		return Route{}
+		return Route{}, bestByDistance(g, frontier, to)
 	}
 
 	// Walk back.
@@ -572,7 +636,17 @@ func (g *Graph) FindRoute(from, to int, mode Mode, names SegNames) Route {
 	}
 	rt.Seconds = gScore[to]
 	rt.Legs = mergeLegs(rt.Legs)
-	return rt
+	return rt, nil
+}
+
+// bestByDistance sorts candidate frontier nodes by their distance to the goal.
+func bestByDistance(g *Graph, nodes []int, to int) []int {
+	sort.SliceStable(nodes, func(i, j int) bool {
+		di := geo.DistanceM(g.XY[nodes[i]][0], g.XY[nodes[i]][1], g.XY[to][0], g.XY[to][1])
+		dj := geo.DistanceM(g.XY[nodes[j]][0], g.XY[nodes[j]][1], g.XY[to][0], g.XY[to][1])
+		return di < dj
+	})
+	return nodes
 }
 
 func mergeLegs(legs []RouteLeg) []RouteLeg {
