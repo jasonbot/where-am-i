@@ -1,8 +1,8 @@
 # Third-party dependencies
 
-This repository is licensed under the PolyForm Noncommercial License 1.0.0 (see
-LICENSE). The Go modules it builds on keep their own licenses; this file lists
-the direct ones.
+This repository is licensed under the MIT License (see LICENSE). The Go modules
+it builds on keep their own licenses; this file lists the direct ones, then the
+data sources it reads.
 
 | module | license | used for |
 |---|---|---|

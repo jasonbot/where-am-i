@@ -66,9 +66,10 @@ finest first; everything else is reported as a distance. `-lang` localises it
 ### POI search
 
 ```sh
-$ ./whereami poi -code OAK -category airport -radius 3000
-3 places near OAK matching [airport]:
+$ ./whereami poi -code OAK -category airport -radius 3000 -limit 3
+10 places near OAK matching [airport]:
   OAK is Oakland San Francisco Bay Airport (37.7201,-122.2212)
+      148 m  Aeropuerto Internacional Oakland airport
       148 m  OAK                              airport
 
 $ ./whereami poi -radius 300 -category restaurant -limit 3 -lat 45.5231 -lon -122.6765
@@ -88,13 +89,25 @@ Where `-near` and `-code` get their point:
 
 | form | source | why |
 |---|---|---|
-| `near` | the division name index, biggest population first | `Oakland` is twelve places; 440k people picks the right one |
+| `near` | the division name index, biggest population first | dozens of places are called Oakland; 440k people picks the right one |
 | `code` | a cached airport table (OurAirports, public domain) | Overture places carry a name, never an IATA/ICAO code |
 
 `near` takes a locality, county, region or country and defaults to a 10 km
 radius; `code` defaults to 5 km around the runway. Both then run the ordinary
 search, so the answer is still Overture places with GERS ids, and `note` says
-what the name or code resolved to even when nothing is found there.
+what the name or code resolved to even when nothing is found there. `near`
+needs the division name index (`./whereami index`, once); `code` covers
+airports, because that is what a code means.
+
+```
+GET /v1/poi?near=Oakland&category=airport&radius_m=3000
+GET /v1/poi?code=ONT&category=airport
+{"note":"ONT is Ontario International Airport (34.0560,-117.6010)", ...}
+MCP poi_search {"code":"ONT","categories":["airport"]}   or  {"near":"Oakland"}
+```
+
+An unknown code, or a name that matches no division, is a 404 with the reason,
+not an empty result set.
 
 A zero-hit search whose category is not a category says so: the result gains
 `unknown_categories` and `did_you_mean` (a valid category with nothing nearby
@@ -160,9 +173,11 @@ address within the radius" is a valid, explicit answer.
 
 Place names come from a built-once index of 3 581 312 divisions: exact, then
 prefix, then substring, then a small spelling correction, so `Kuthuparamba`
-finds Overture's *Koothuparamba*. Street addresses come from the `addresses`
-theme and need a focus point — 477 M addresses cannot be searched by name
-globally.
+finds Overture's *Koothuparamba*. Ties come back by population, biggest first —
+there are dozens of places called Oakland and the answer starts with the one in
+California — with `population` in each hit's components. Street addresses come
+from the `addresses` theme and need a focus point — 477 M addresses cannot be
+searched by name globally.
 
 ### Spatial analysis
 
@@ -366,6 +381,7 @@ in-flight cap, so a burst cannot open unbounded requests.
 | `GET /v1/reverse` | `reverse_geocode` | `reverse` |
 | `GET /v1/geocode` | `geocode` | `geocode` |
 | `GET/POST /v1/poi` | `poi_search` | `poi` |
+| `GET /v1/categories`, `GET /v1/categories/{name}` | `category_search`, `category_get` | `categories` |
 | `POST /v1/geometry` | `geometry_op` | `analyze` |
 | `POST /v1/stats` | `poi_stats` | `stats` |
 
@@ -397,6 +413,13 @@ errors come back as `isError` results rather than protocol errors.
   A country needs contraction hierarchies.
 - **Not streaming.** A polygon search reads the row groups intersecting its
   bbox; a continental polygon is many of them.
+- **Codes are airports only.** Overture places carry names, not codes, so the
+  code table is OurAirports: 9k IATA codes and the large/medium ICAO idents. A
+  UNESCO site is found by name through `near`, in the area you name, not by an
+  ID of its own.
+- **Same names rank by population**, which is right for Oakland and wrong for a
+  small town with a famous namesake. Pass a focus point, or `near`, to break the
+  tie yourself.
 - **Map data, not a map.** Overture is CDLA-Permissive-2.0 and derived from OSM,
   so a router over it agrees with an OSM router because it is the same data.
 
@@ -413,6 +436,8 @@ internal/geo          rect, haversine, WKB, point-in-polygon
 internal/geom         simplefeatures wrapper: buffer, overlay, geodesic, area
 internal/where        whoami · poi · reverse · geocode · index · scan · transport
                       (graph, A*, modes) · router (on-demand) · cost/goja · shapes
+internal/taxonomy     the place category tree, cached with the blocks
+internal/codes        airport IATA/ICAO codes to points, cached with the blocks
 internal/api          shared types, REST handlers, MCP tools
 docs/                 routing feasibility study, worked analysis
 ```
@@ -439,14 +464,14 @@ WHEREAMI_PMTILES=… WHEREAMI_REF=/tmp/z0.tile go test ./internal/pmtiles -run R
 
 ## License
 
-Source-available, **not** open source: [PolyForm Noncommercial 1.0.0](LICENSE) —
-free for noncommercial use, including by charitable, educational, public
-research, public safety, public health, environmental and government
-organisations. Commercial use needs a separate agreement.
+[MIT](LICENSE), © 2026 Jason Scheirer. Use it, sell it, sublicense it; keep the
+copyright notice. Earlier commits were under PolyForm Noncommercial 1.0.0.
 
 Third-party modules keep their own licenses ([THIRD_PARTY.md](THIRD_PARTY.md)),
-and Overture data stays under CDLA-Permissive-2.0 with its per-source attribution
-terms — serving it is governed by those, not by this repository's license.
+and the data does too: Overture places under CDLA-Permissive-2.0 with per-source
+attribution, the place taxonomy under CC BY 4.0, the airport codes public domain
+— serving any of it is governed by those terms, not by this repository's
+license.
 
 ## Where the cache lives
 

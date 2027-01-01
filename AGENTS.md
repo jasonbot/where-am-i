@@ -123,6 +123,7 @@ a few minutes.
 | `internal/where/` | the operations themselves |
 | `internal/overture/` | parquet over HTTP ranges, block cache, catalog |
 | `internal/taxonomy/` | the category tree and its cache |
+| `internal/codes/` | airport IATA/ICAO codes to points, and its cache |
 | `README.md` | what each operation does, with example output |
 
 Add a REST endpoint and an MCP tool together. Both go through
