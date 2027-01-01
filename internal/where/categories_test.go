@@ -2,12 +2,14 @@ package where
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/jasonbot/where-am-i/internal/api"
+	"github.com/jasonbot/where-am-i/internal/codes"
 	"github.com/jasonbot/where-am-i/internal/taxonomy"
 )
 
@@ -85,5 +87,49 @@ func TestCategoryHint(t *testing.T) {
 	}
 	if got := suggest["divebr"]; len(got) == 0 || got[0] != "dive_bar" {
 		t.Fatalf("suggest = %v", suggest)
+	}
+}
+
+// serviceWithCodes caches an airport table, so a code lookup needs no network.
+func serviceWithCodes(t *testing.T) *Service {
+	t.Helper()
+	dir := t.TempDir()
+	c := codes.Cache{Dir: dir}
+	if err := os.MkdirAll(filepath.Dir(c.File()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tab := `{"source":"test","airports":{"ONT":{"name":"Ontario International Airport","icao":"KONT","lat":34.056,"lon":-117.601,"type":"large_airport"}}}`
+	if err := os.WriteFile(c.File(), []byte(tab), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return &Service{TaxDir: dir}
+}
+
+func TestResolveAreaByCode(t *testing.T) {
+	s := serviceWithCodes(t)
+	req := api.POIRequest{Code: "ont"}
+	note, err := s.resolveArea(context.Background(), &req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Point == nil || req.Point.Lat != 34.056 || req.RadiusM != 5000 {
+		t.Fatalf("req = %+v", req)
+	}
+	if !strings.Contains(note, "Ontario International Airport") {
+		t.Fatalf("note = %q", note)
+	}
+	// A code that is not a code answers 404, not an empty search.
+	req = api.POIRequest{Code: "ZZZZ"}
+	if _, err := s.resolveArea(context.Background(), &req); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestResolveAreaKeepsGivenPoint(t *testing.T) {
+	s := serviceWithCodes(t)
+	req := api.POIRequest{Point: &api.Point{Lon: 1, Lat: 2}, Code: "ONT", Near: "Oakland"}
+	note, err := s.resolveArea(context.Background(), &req)
+	if err != nil || note != "" || req.Point.Lat != 2 {
+		t.Fatalf("a given point must win: note=%q point=%+v err=%v", note, req.Point, err)
 	}
 }

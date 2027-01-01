@@ -133,6 +133,12 @@ type POIRequest struct {
 	// Name filters places by a case-insensitive substring of their name, which
 	// is how you find one known business in an area.
 	Name string `json:"name,omitempty" jsonschema:"only places whose name contains this text, e.g. Koolfi"`
+	// Near is a division name to search around instead of a point, e.g. Oakland
+	// or Portugal. Use it when you have a place name and no coordinates.
+	Near string `json:"near,omitempty" jsonschema:"a place name to search around instead of lat/lon, e.g. Oakland or Portugal"`
+	// Code is an airport code to search around, so ONT works without a bounding
+	// box. The point comes from a cached code table; the place from Overture.
+	Code string `json:"code,omitempty" jsonschema:"an airport IATA or ICAO code to search around, e.g. ONT or KOAK"`
 }
 
 // POIHit is one place.
@@ -164,6 +170,9 @@ type POIResult struct {
 	UnknownCategories []string `json:"unknown_categories,omitempty"`
 	// DidYouMean maps each unknown category to category names close to it.
 	DidYouMean map[string][]string `json:"did_you_mean,omitempty"`
+	// Note says what a near or code resolved to, so the answer is readable even
+	// when nothing was found there.
+	Note string `json:"note,omitempty"`
 }
 
 // GeometryRequest is one analytical operation on GeoJSON input.

@@ -111,6 +111,8 @@ func handlePOI(svc Service) http.HandlerFunc {
 			req.OpenOnly = q.Get("open_only") == "true"
 			req.Detail = q.Get("detail") == "true"
 			req.Name = q.Get("name")
+			req.Near = q.Get("near")
+			req.Code = q.Get("code")
 			req.MinConfidence = atof(q.Get("min_confidence"))
 			if v := q.Get("category"); v != "" {
 				req.Categories = []string{v}

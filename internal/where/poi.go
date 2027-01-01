@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jasonbot/where-am-i/internal/api"
+	"github.com/jasonbot/where-am-i/internal/codes"
 	"github.com/jasonbot/where-am-i/internal/geo"
 	"github.com/jasonbot/where-am-i/internal/overture"
 	"github.com/jasonbot/where-am-i/internal/taxonomy"
@@ -59,6 +60,10 @@ func (a Area) Contains(lon, lat float64) (bool, float64) {
 
 // POI searches places by radius or polygon, filtered by category.
 func (s *Service) POI(ctx context.Context, req api.POIRequest) (api.POIResult, error) {
+	note, err := s.resolveArea(ctx, &req)
+	if err != nil {
+		return api.POIResult{}, err
+	}
 	area, err := ParseArea(req)
 	if err != nil {
 		return api.POIResult{}, err
@@ -189,13 +194,76 @@ func (s *Service) POI(ctx context.Context, req api.POIRequest) (api.POIResult, e
 	if len(hits) > limit {
 		hits = hits[:limit]
 	}
-	res := api.POIResult{Count: len(hits), Release: rel, Items: hits, Truncated: truncated}
+	res := api.POIResult{Count: len(hits), Release: rel, Items: hits, Truncated: truncated, Note: note}
 	// Nothing found and the category was not a category: say which, so a typo
 	// does not read as "no places here".
 	if len(hits) == 0 {
 		res.UnknownCategories, res.DidYouMean = s.categoryHint(ctx, req.Categories)
 	}
 	return res, nil
+}
+
+// resolveArea fills in a point for requests that name where they mean instead of
+// giving coordinates, and returns a line saying what it resolved to.
+//
+// Two well-known classes need this: an airport code (Overture places do not
+// carry codes, so the point comes from the cached code table) and a division
+// name (from the name index, biggest population first, so "Oakland" is the one
+// in California).
+func (s *Service) resolveArea(ctx context.Context, req *api.POIRequest) (string, error) {
+	if req.Point != nil || len(req.Polygon) > 0 {
+		return "", nil
+	}
+	if code := strings.TrimSpace(req.Code); code != "" {
+		tab, err := s.codes(ctx)
+		if err != nil {
+			return "", err
+		}
+		a, ok := tab.Lookup(code)
+		if !ok {
+			return "", fmt.Errorf("%w: unknown airport code %q", api.ErrNotFound, code)
+		}
+		if req.RadiusM <= 0 {
+			req.RadiusM = 5000
+		}
+		req.Point = &api.Point{Lon: a.Lon, Lat: a.Lat}
+		note := fmt.Sprintf("%s is %s (%.4f,%.4f)", strings.ToUpper(code), a.Name, a.Lat, a.Lon)
+		return note, nil
+	}
+	if near := strings.TrimSpace(req.Near); near != "" {
+		idx, err := s.nameIndex()
+		if err != nil {
+			return "", fmt.Errorf("near %q: %w", near, err)
+		}
+		hits := idx.Lookup(near, 1)
+		if len(hits) == 0 {
+			return "", fmt.Errorf("%w: no place named %q", api.ErrNotFound, near)
+		}
+		e := hits[0]
+		if req.RadiusM <= 0 {
+			req.RadiusM = 10000
+		}
+		req.Point = &api.Point{Lon: e.lon, Lat: e.lat}
+		note := fmt.Sprintf("%q is %s, %s (%.4f,%.4f)", near, idx.Name(e), idx.Country(e), e.lat, e.lon)
+		return note, nil
+	}
+	return "", nil
+}
+
+// codes returns the airport code table, loading it once.
+func (s *Service) codes(ctx context.Context) (*codes.Table, error) {
+	s.codeMu.Lock()
+	defer s.codeMu.Unlock()
+	if s.codeTab != nil {
+		return s.codeTab, nil
+	}
+	tab, err := codes.Cache{Dir: s.TaxDir, URL: s.CodeURL}.Load(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.debugf("codes: %d airport codes", tab.Len())
+	s.codeTab = tab
+	return tab, nil
 }
 
 // ParseArea turns a request into a search area, accepting either a point with a

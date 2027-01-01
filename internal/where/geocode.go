@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/jasonbot/where-am-i/internal/api"
@@ -47,7 +48,10 @@ func (s *Service) Geocode(ctx context.Context, req api.GeocodeRequest) (api.Geoc
 				Handle: Handle("division", idx.ID(e), e.lon, e.lat),
 				Label:  label, Point: api.Point{Lon: e.lon, Lat: e.lat},
 				Score: scoreName(q, idx.Norm(e)), Scope: "admin", GERS: idx.ID(e),
-				Components: map[string]string{"subtype": idx.Subtype(e), "country": country, "name_lang": nameLang},
+				Components: map[string]string{
+					"subtype": idx.Subtype(e), "country": country, "name_lang": nameLang,
+					"population": strconv.FormatInt(idx.Population(e), 10),
+				},
 			})
 		}
 	}
@@ -88,7 +92,9 @@ func (s *Service) Geocode(ctx context.Context, req api.GeocodeRequest) (api.Geoc
 		}
 	}
 
-	sort.Slice(res.Hits, func(i, j int) bool { return res.Hits[i].Score > res.Hits[j].Score })
+	// Stable: equal scores keep the order the sources gave, which for divisions
+	// is biggest population first.
+	sort.SliceStable(res.Hits, func(i, j int) bool { return res.Hits[i].Score > res.Hits[j].Score })
 	if len(res.Hits) > limit {
 		res.Hits = res.Hits[:limit]
 	}

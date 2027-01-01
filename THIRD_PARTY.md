@@ -17,6 +17,11 @@ Transitive dependencies are listed in `go.sum`; run `go mod licenses` or
 
 ## Data
 
+The airport code table (`internal/codes`) is **OurAirports**
+(`ourairports-data/airports.csv`), released into the public domain: no
+restrictions, no attribution required, credited here anyway. The repository
+downloads it into its cache on first code lookup; it is not vendored.
+
 Overture Maps data is published by the Overture Maps Foundation under
 **CDLA-Permissive-2.0**, with per-source attribution terms that travel with the
 data. This repository reads and caches it but does not relicense it: anything you

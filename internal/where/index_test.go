@@ -120,3 +120,31 @@ func TestTrigramLookups(t *testing.T) {
 		t.Fatalf("Localized(zh) = %q/%q, want empty", name, lang)
 	}
 }
+
+// TestIndexRanksByPopulation proves same-named divisions come back biggest
+// first, which is what makes "Oakland" find Oakland, California.
+func TestIndexRanksByPopulation(t *testing.T) {
+	entries := []indexEntry{
+		{norm: "oakland", name: "Oakland", subtype: "locality", country: "US", id: "ia", lon: -95.0, lat: 41.0, population: 1500},
+		{norm: "oakland", name: "Oakland", subtype: "county", country: "US", id: "pa", lon: -79.8, lat: 40.4, population: 400},
+		{norm: "oakland", name: "Oakland", subtype: "locality", country: "US", id: "ca", lon: -122.27, lat: 37.80, population: 440646},
+	}
+	path := filepath.Join(t.TempDir(), "pop.idx")
+	if err := writeIndex(path, "test-1.0", entries); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := LoadNameIndex(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits := idx.Lookup("Oakland", 3)
+	if len(hits) != 3 {
+		t.Fatalf("hits = %d", len(hits))
+	}
+	if idx.ID(hits[0]) != "ca" || idx.Population(hits[0]) != 440646 {
+		t.Fatalf("first hit = %s (population %d), want the California one", idx.ID(hits[0]), idx.Population(hits[0]))
+	}
+	if idx.ID(hits[1]) != "ia" {
+		t.Fatalf("second hit = %s, want the 1500-person one ahead of the 400-person county", idx.ID(hits[1]))
+	}
+}

@@ -43,6 +43,8 @@ type POIInput struct {
 	Limit      int      `json:"limit,omitempty"`
 	OpenOnly   bool     `json:"open_only,omitempty"`
 	Name       string   `json:"name,omitempty" jsonschema:"only places whose name contains this text, e.g. Koolfi"`
+	Near       string   `json:"near,omitempty" jsonschema:"a place name to search around instead of lat/lon, e.g. Oakland or Portugal"`
+	Code       string   `json:"code,omitempty" jsonschema:"an airport IATA or ICAO code to search around, e.g. ONT"`
 	Detail     bool     `json:"detail,omitempty" jsonschema:"also return address, website and phone (more expensive)"`
 }
 
@@ -143,9 +145,9 @@ func MCPServer(svc Service) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "poi_search",
-		Description: "Search points of interest by radius around a point or inside a GeoJSON polygon, optionally filtered by category (matched against the whole taxonomy, so 'restaurant' also finds a 'barbecue_restaurant').",
+		Description: "Search points of interest by radius around a point, inside a GeoJSON polygon, or around a named place (near) or an airport code (code) when you have no coordinates. Optional category filter matches the whole taxonomy, so 'restaurant' also finds a 'barbecue_restaurant'; any name from category_search works.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in POIInput) (*mcp.CallToolResult, POIResult, error) {
-		req := POIRequest{RadiusM: in.RadiusM, Categories: in.Categories, Limit: in.Limit, OpenOnly: in.OpenOnly, Detail: in.Detail, Name: in.Name}
+		req := POIRequest{RadiusM: in.RadiusM, Categories: in.Categories, Limit: in.Limit, OpenOnly: in.OpenOnly, Detail: in.Detail, Name: in.Name, Near: in.Near, Code: in.Code}
 		if in.Lat != nil && in.Lon != nil {
 			req.Point = &Point{Lon: *in.Lon, Lat: *in.Lat}
 		}
@@ -164,8 +166,19 @@ func MCPServer(svc Service) *mcp.Server {
 			}
 			b.WriteString("\n")
 		}
-		if b.Len() == 0 {
+		if res.Note != "" {
+			b.WriteString(res.Note + "\n")
+		}
+		if len(res.Items) == 0 {
 			b.WriteString("nothing found")
+			if len(res.UnknownCategories) > 0 {
+				fmt.Fprintf(&b, "; %q is not a category", strings.Join(res.UnknownCategories, ", "))
+				for _, w := range res.UnknownCategories {
+					if sug := res.DidYouMean[w]; len(sug) > 0 {
+						fmt.Fprintf(&b, " — did you mean %s?", strings.Join(sug, ", "))
+					}
+				}
+			}
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: b.String()}}}, res, nil
 	})

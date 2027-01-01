@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,7 +30,7 @@ import (
 // 3.58 M entries and building a slice of structs. Lookups binary-search the
 // table and only touch the pages they need.
 
-var indexMagic = []byte("WAYIDX4\n")
+var indexMagic = []byte("WAYIDX5\n")
 
 // recSize is the on-disk size of one record: 4 uint32 offsets and 2 float64s.
 const recSize = 32
@@ -45,6 +46,9 @@ type indexEntry struct {
 	norm, name           string
 	subtype, country, id string
 	lon, lat             float64
+	// population breaks ties between same-named divisions: there are twelve
+	// places called Oakland, and the one with 440k people is the one people mean.
+	population int64
 	// loc holds the names in the languages the index was built with, keyed by
 	// the exact tag Overture used ("ml", "zh-Hans").
 	loc map[string]string
@@ -169,6 +173,7 @@ func (s *Service) BuildNameIndex(path, release string, langs []string, progress 
 			e := indexEntry{
 				norm: idx.Norm(r), name: idx.Name(r), subtype: idx.Subtype(r),
 				country: idx.Country(r), id: idx.ID(r), lon: r.lon, lat: r.lat,
+				population: idx.Population(r),
 			}
 			if loc := idx.LocalizedAll(r); len(loc) > 0 {
 				e.loc = loc
@@ -185,7 +190,7 @@ func (s *Service) BuildNameIndex(path, release string, langs []string, progress 
 
 // scanDivisionRowGroup reads one row group's coarse divisions.
 func scanDivisionRowGroup(d *overture.Dataset, rgIdx int, langs []string) ([]indexEntry, error) {
-	proj, err := d.Project("id", "subtype", "names.primary", "country", "geometry")
+	proj, err := d.Project("id", "subtype", "names.primary", "country", "geometry", "population")
 	if err != nil {
 		return nil, err
 	}
@@ -214,6 +219,7 @@ func scanDivisionRowGroup(d *overture.Dataset, rgIdx int, langs []string) ([]ind
 		e := indexEntry{
 			norm: normalizeName(name), name: name, subtype: sub,
 			country: str(v[3]), id: str(v[0]), lon: lon, lat: lat,
+			population: int64(v[5].Int32()),
 		}
 		if keyIdx >= 0 && keyIdx < len(reps) && valIdx < len(reps) {
 			keys, vals := reps[keyIdx], reps[valIdx]
@@ -257,6 +263,11 @@ func writeIndex(path, release string, entries []indexEntry) error {
 		if entries[i].norm != entries[j].norm {
 			return entries[i].norm < entries[j].norm
 		}
+		// Crowds first: Portland, Oregon (650k) is the Portland people mean,
+		// ahead of the parish in Jamaica, whatever the admin level says.
+		if entries[i].population != entries[j].population {
+			return entries[i].population > entries[j].population
+		}
 		return rankOf(entries[i].subtype) < rankOf(entries[j].subtype)
 	})
 
@@ -275,7 +286,7 @@ func writeIndex(path, release string, entries []indexEntry) error {
 
 	recs := make([]byte, len(entries)*recSize)
 	for i, e := range entries {
-		meta := e.subtype + "\x00" + e.country + "\x00" + e.id
+		meta := e.subtype + "\x00" + e.country + "\x00" + e.id + "\x00" + strconv.FormatInt(e.population, 10)
 		var locOff uint32
 		if len(e.loc) > 0 {
 			var parts []string
@@ -399,6 +410,12 @@ func (n *NameIndex) Name(r rec) string { return n.strAt(r.name) }
 func (n *NameIndex) Subtype(r rec) string { return n.meta(r, 0) }
 func (n *NameIndex) Country(r rec) string { return n.meta(r, 1) }
 func (n *NameIndex) ID(r rec) string      { return n.meta(r, 2) }
+
+// Population is the division's population, 0 when Overture has none.
+func (n *NameIndex) Population(r rec) int64 {
+	p, _ := strconv.ParseInt(n.meta(r, 3), 10, 64)
+	return p
+}
 
 func (n *NameIndex) meta(r rec, field int) string {
 	if r.meta == 0 {

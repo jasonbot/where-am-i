@@ -66,17 +66,35 @@ finest first; everything else is reported as a distance. `-lang` localises it
 ### POI search
 
 ```sh
+$ ./whereami poi -code OAK -category airport -radius 3000
+3 places near OAK matching [airport]:
+  OAK is Oakland San Francisco Bay Airport (37.7201,-122.2212)
+      148 m  OAK                              airport
+
 $ ./whereami poi -radius 300 -category restaurant -limit 3 -lat 45.5231 -lon -122.6765
        30 m  TRAP Kitchen PDX           barbecue_restaurant
        45 m  Holey Smokes Bbq           restaurant
 $ ./whereami poi -polygon downtown.geojson -category cafe
 ```
 
-Radius or GeoJSON polygon (holes included), categories matched against
-`basic_category`, `taxonomy.primary` and every level of `taxonomy.hierarchy`, so
-`restaurant` finds a `barbecue_restaurant`. `-detail` adds address/website/phone
+Radius, GeoJSON polygon (holes included), **a place name** (`-near Oakland`) or
+**an airport code** (`-code ONT`), so a well-known place needs no bounding box.
+Categories match `basic_category`, `taxonomy.primary` and every level of
+`taxonomy.hierarchy`, so `restaurant` finds a `barbecue_restaurant`. `-detail` adds address/website/phone
 (repeated columns, so opt-in), `-open` filters operating places, `-name` finds a
 known business.
+
+Where `-near` and `-code` get their point:
+
+| form | source | why |
+|---|---|---|
+| `near` | the division name index, biggest population first | `Oakland` is twelve places; 440k people picks the right one |
+| `code` | a cached airport table (OurAirports, public domain) | Overture places carry a name, never an IATA/ICAO code |
+
+`near` takes a locality, county, region or country and defaults to a 10 km
+radius; `code` defaults to 5 km around the runway. Both then run the ordinary
+search, so the answer is still Overture places with GERS ids, and `note` says
+what the name or code resolved to even when nothing is found there.
 
 A zero-hit search whose category is not a category says so: the result gains
 `unknown_categories` and `did_you_mean` (a valid category with nothing nearby

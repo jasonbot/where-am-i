@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jasonbot/where-am-i/internal/api"
@@ -21,6 +22,8 @@ func runPOI(args []string) error {
 	polyFile := fs.String("polygon", "", "GeoJSON Polygon or MultiPolygon file to search instead of a radius")
 	categories := fs.String("category", "", "comma-separated categories, e.g. restaurant,cafe")
 	name := fs.String("name", "", "only places whose name contains this text")
+	near := fs.String("near", "", "a place name to search around instead of -lat/-lon, e.g. Oakland")
+	code := fs.String("code", "", "an airport IATA or ICAO code to search around, e.g. ONT")
 	limit := fs.Int("limit", 10, "results to print")
 	openOnly := fs.Bool("open", false, "only places whose operating_status is open")
 	minConf := fs.Float64("min-conf", 0, "minimum confidence")
@@ -42,6 +45,11 @@ func runPOI(args []string) error {
 		MinConfidence: *minConf,
 		Detail:        *detail,
 		Name:          *name,
+		Near:          *near,
+		Code:          *code,
+	}
+	if *near != "" || *code != "" {
+		req.Point = nil
 	}
 	if *categories != "" {
 		req.Categories = splitCommas(*categories)
@@ -56,7 +64,8 @@ func runPOI(args []string) error {
 	}
 
 	f := overture.NewFetcher(overture.FetchOptions{BlockSize: *block, Dir: *disk})
-	svc := &where.Service{Cat: newCatalog(*release), Fetch: f, MaxRowGroups: *maxRG, ByteBudget: *budget << 20}
+	svc := &where.Service{Cat: newCatalog(*release), Fetch: f, MaxRowGroups: *maxRG, ByteBudget: *budget << 20,
+		IndexDir: cacheDir(), TaxDir: *disk}
 	if *debug {
 		svc.Debug = func(format string, a ...any) { fmt.Fprintf(os.Stderr, "  · "+format+"\n", a...) }
 	}
@@ -77,10 +86,15 @@ func runPOI(args []string) error {
 	}
 
 	fmt.Printf("%d places", res.Count)
-	if req.Point != nil {
-		fmt.Printf(" within %.0f m of %.5f,%.5f", req.RadiusM, req.Point.Lat, req.Point.Lon)
-	} else {
+	switch {
+	case len(req.Polygon) > 0:
 		fmt.Printf(" inside the polygon")
+	case req.Near != "":
+		fmt.Printf(" near %s", req.Near)
+	case req.Code != "":
+		fmt.Printf(" near %s", strings.ToUpper(req.Code))
+	default:
+		fmt.Printf(" within %.0f m of %.5f,%.5f", req.RadiusM, req.Point.Lat, req.Point.Lon)
 	}
 	if len(req.Categories) > 0 {
 		fmt.Printf(" matching %v", req.Categories)
@@ -89,9 +103,12 @@ func runPOI(args []string) error {
 		fmt.Printf(" named like %q", req.Name)
 	}
 	fmt.Println(":")
+	if res.Note != "" {
+		fmt.Printf("  %s\n", res.Note)
+	}
 	for _, p := range res.Items {
 		dist := fmt.Sprintf("%7.0f m", p.DistanceM)
-		if req.Point == nil {
+		if len(req.Polygon) > 0 {
 			dist = "       "
 		}
 		fmt.Printf("  %s  %-32s %-20s %s\n", dist, trunc(p.Name, 32), trunc(p.PrimaryCategory, 20), p.Address)

@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/jasonbot/where-am-i/internal/api"
+	"github.com/jasonbot/where-am-i/internal/codes"
 	"github.com/jasonbot/where-am-i/internal/geo"
 	"github.com/jasonbot/where-am-i/internal/overture"
 	"github.com/jasonbot/where-am-i/internal/taxonomy"
@@ -39,6 +40,8 @@ type Service struct {
 	TaxDir string
 	// TaxURL overrides the published taxonomy URL.
 	TaxURL string
+	// CodeURL overrides the airport code table URL.
+	CodeURL string
 
 	archerMu sync.Mutex
 	archers  map[string]*pmtilesArchive
@@ -49,6 +52,9 @@ type Service struct {
 
 	taxMu sync.Mutex
 	tax   *taxonomy.Index
+
+	codeMu  sync.Mutex
+	codeTab *codes.Table
 }
 
 // subtype order, biggest first.

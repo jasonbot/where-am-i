@@ -75,7 +75,8 @@ curl 'localhost:8787/v1/categories?q=dive'
 
 ```sh
 ./whereami whoami  -lat 45.5231 -lon -122.6765
-./whereami poi     -lat 45.5231 -lon -122.6765 -radius 300 -category restaurant
+./whereami poi     -near Portland -radius 3000 -category restaurant
+./whereami poi     -code PDX -category airport   # airport codes work with no bbox
 ./whereami categories -q dive
 ```
 
@@ -93,6 +94,9 @@ parquet blocks, PMTiles, the name index, and the category taxonomy JSON.
 ./whereami prune -max 2048      # keep it under 2 GB, drop other releases
 ./whereami warm  -lat 45.5 -lon -122.6 -radius 5000   # pull an area before you need it
 ```
+
+`poi -near <name>` needs the division name index; build it once with
+`./whereami index` (~16 s, 490 MB).
 
 The category taxonomy is one small file fetched on first category use. `prune`
 can evict it like anything else, and the next run fetches it again. Force it:
