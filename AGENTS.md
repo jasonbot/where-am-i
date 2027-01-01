@@ -1,7 +1,6 @@
 # AGENTS.md
 
-How to build and run the `whereami` MCP server. Short version: build one binary,
-point your MCP client at `whereami mcp`, done.
+How to build, run and test this repository, and how to connect an MCP client.
 
 ## Build
 
@@ -14,8 +13,8 @@ so it needs the network the first time it touches an area.
 
 ## Run the MCP server
 
-The MCP server is a child process. Your client starts it and talks to it over
-stdin/stdout. It does not listen on a port.
+The MCP server is a child process. Your client starts it and talks over
+stdin/stdout. There is no port.
 
 ```sh
 ./whereami mcp
@@ -31,7 +30,7 @@ Flags:
 | `-block` | 1048576 | fetch block size in bytes; leave it alone |
 | `-debug` | off | one log line per phase, on stderr |
 
-stdout carries JSON-RPC only. Logs go to stderr, so `-debug` is safe.
+stdout carries JSON-RPC only. Logs go to stderr, so `-debug` is safe to leave on.
 
 ## Hook it to a client
 
@@ -48,8 +47,8 @@ Claude Desktop or any client that takes a command and args:
 }
 ```
 
-Use the full path. The client does not run your shell, so `./whereami` will not
-resolve.
+Use the full path. The client does not run a shell, so `./whereami` will not
+work.
 
 Tools it exposes:
 
@@ -63,7 +62,7 @@ Tools it exposes:
 
 ## Run the REST server instead
 
-Same operations over HTTP. Handy for curling and for checking a fix.
+The same operations over HTTP, for curl and for checking a fix.
 
 ```sh
 ./whereami serve -addr :8787
@@ -111,8 +110,8 @@ can evict it like anything else, and the next run fetches it again. Force it:
 go build ./... && go vet ./... && go test ./...
 ```
 
-Most tests run offline. A few hit the public data bucket and are slow; give them
-a few minutes.
+Most tests run offline. A few read the public bucket and are slow.
+
 
 ## Where things are
 

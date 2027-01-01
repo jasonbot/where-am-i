@@ -1,26 +1,25 @@
-# Every Denny's within two blocks of a La Quinta Inn (United States)
+# Denny's within two blocks of a La Quinta Inn
 
-Produced with `whereami scan` over Overture release 2026-12-16.0, sweeping
-CONUS, Alaska and Hawaii. Two blocks taken as **250 m** (US city blocks run
-80–200 m, so two blocks is anywhere from 160 to 400 m; the run also records
-pairs out to 400 m).
+Example output of `whereami scan`, over Overture release 2026-12-16.0. Covers
+the lower 48, Alaska and Hawaii. One block is taken as 125 m, so two blocks is
+250 m. Pairs out to 400 m are also recorded.
 
-## Method
+## How the list was made
 
 ```sh
-# one sweep for both chains, ~6 minutes and 2.7 GB of place row groups
 whereami scan -bbox -125,24,-66,50  -name "denny's,dennys,la quinta" \
     -parts ~/.cache/whereami/scan/places -workers 8 -out us.json
 whereami scan -bbox -170,51,-130,72 -name "denny's,dennys,la quinta" -parts ... -out ak.json
 whereami scan -bbox -161,18,-155,23 -name "denny's,dennys,la quinta" -parts ... -out hi.json
 ```
 
-Then filter and pair by haversine:
+Then pair by distance:
 
-- Denny's: name contains `denny's`/`dennys` and the category is a restaurant one
-  (`restaurant`, `casual_eatery`, `american_restaurant`, `diner`,
-  `family_restaurant`, `burger_restaurant`).
-- La Quinta: name contains `la quinta` and the category is `hotel` or `resort`.
+- Denny's: the name contains `denny's` or `dennys`, and the category is a
+  restaurant: `restaurant`, `casual_eatery`, `american_restaurant`, `diner`,
+  `family_restaurant` or `burger_restaurant`.
+- La Quinta: the name contains `la quinta`, and the category is `hotel` or
+  `resort`.
 
 ## Numbers
 
@@ -35,10 +34,9 @@ Then filter and pair by haversine:
 | pairs 250–400 m | 41 more |
 | distance | min 0 m, median 94 m, max 249 m |
 
-## What it looks like
+## The closest pairs
 
-Every pair is the same phenomenon: a Denny's and a La Quinta sharing a lot at a
-highway exit.
+All of them are a Denny's and a La Quinta on the same lot, at a highway exit.
 
 | distance | Denny's | La Quinta |
 |---|---|---|
@@ -49,15 +47,15 @@ highway exit.
 | 59 m | Denny's (32.7947,-96.6989) | La Quinta Inn Dallas East |
 | 139 m | Denny's (33.4215,-111.9763) | La Quinta Inn Phoenix Sky Harbor Airport |
 
-## Caveats worth stating
+## Limits of these numbers
 
-- **Chain sizes are inflated.** 2 322 Denny's and 1 327 La Quintas against
-  roughly 1 500 and 900 real US locations: Overture carries duplicate records per
-  site, and some unrelated businesses whose name happens to match ("Big Denny's
-  Tiki Bar" is filtered out by category, "Velocity La Quinta" is not). The pair
-  list is robust to this — the 101 hotels are distinct — but the base counts are
-  not real-world counts.
-- **Name matching, not brand matching.** Overture carries
-  `brand.names.primary`, which would be exact; the scan does not project it yet.
-- **Country is implied by the box**, not checked per row, so a Denny's just over
-  the Canadian or Mexican border inside the CONUS rectangle would be included.
+- **The counts are high.** 2 322 Denny's and 1 327 La Quintas, against about
+  1 500 and 900 real US sites. Overture holds more than one record per site, and
+  a few unrelated businesses match on name: "Velocity La Quinta" is counted,
+  while "Big Denny's Tiki Bar" is dropped by the category filter. The pair list
+  survives this because the 101 hotels are distinct. The totals are not
+  real-world totals.
+- **Matching is by name, not by brand.** Overture has `brand.names.primary`,
+  which would match exactly. `scan` does not read that column yet.
+- **Country comes from the box**, not from each row, so a site just across the
+  Canadian or Mexican border inside the rectangle would be counted.

@@ -1,79 +1,70 @@
-# Routing on Overture data: what is there, what is missing
+# Routing on Overture data: what the data has
 
-Checked against release 2026-12-16.0 on 2026-12-31 by reading the STAC catalog,
-the schema reference, and the schema sources.
+Checked against release 2026-12-16.0 on 2026-12-31 by reading the release
+catalog, the schema reference and the schema sources.
 
-## The transportation theme, as it actually is
+## The transportation theme
 
 | type | features | files | bytes/file |
 |---|---|---|---|
 | `segment` | 355 982 260 | 128 | ~479 MB |
-| `connector` | 427 989 573 | 32 | ~? |
+| `connector` | 427 989 573 | 32 | not recorded |
 
-`segment` columns (complete list): `id, names, subtype, class, subclass,
-subclass_rules, connectors, road_surface, road_flags, rail_flags, width_rules,
-level_rules, access_restrictions, speed_limits, prohibited_transitions, routes,
-destinations, sources, geometry, version, bbox`.
+`segment` columns: `id, names, subtype, class, subclass, subclass_rules,
+connectors, road_surface, road_flags, rail_flags, width_rules, level_rules,
+access_restrictions, speed_limits, prohibited_transitions, routes, destinations,
+sources, geometry, version, bbox`.
 
-What that buys:
+What the theme provides:
 
-- **Topology is explicit.** `connectors` names the connector ids at each end, and
-  `connector` is its own feature type, so the routable graph is a join, not a
-  geometric guess.
+- **Explicit topology.** `connectors` holds the connector ids at each end, and
+  `connector` is its own feature type. The graph is a join, not a guess from
+  geometry.
 - **Mode classes.** `class` ranges over `motorway, trunk, primary, secondary,
   tertiary, residential, living_street, unclassified, service, pedestrian,
-  footway, steps, path, cycleway, track, bridleway` — walking and cycling have
-  first-class network, not a filter over roads.
-- **Access rules with time windows.** `access_restrictions` carries
-  `access_type` (allowed/denied/designated) plus temporal, heading, purpose-of-use
-  and recognised-status scopes, so "no entry 4–6 pm", "buses only", "residents
-  only" are representable. `speed_limits` carry temporal scope too.
-- **Turn restrictions.** `prohibited_transitions` points at the connectors and
-  segments a transition may not make.
-- **Surface and width.** `road_surface`, `width_rules` — relevant for cycling and
-  for heavy vehicles.
+  footway, steps, path, cycleway, track, bridleway`. Walking and cycling have
+  their own network, not a filter applied to roads.
+- **Access rules, with time windows.** `access_restrictions` carries
+  `access_type` (allowed, denied, designated) plus temporal, heading,
+  purpose-of-use and status scopes, so "no entry 4–6 pm", "buses only" and
+  "residents only" can be written down. `speed_limits` also carry time scopes.
+- **Turn restrictions.** `prohibited_transitions` names the turns that are not
+  allowed.
+- **Surface and width.** `road_surface` and `width_rules`, which matter for
+  cycling and for large vehicles.
 
-What is not there:
+What the theme does not provide:
 
-- **No public transit of any kind.** No stops, no routes, no trips, no
-  timetables. The `routes` column is the road's route designation ("US 101"), not
-  a bus line. Overture is a base map; schedules live in GTFS.
-- **No elevation**, so cycling effort and pedestrian routing cannot account for
-  hills without an external DEM.
-- **No live or historical traffic.** `speed_limits` are posted limits, not
-  observed speeds.
-- **No lane-level detail.** Junction geometry and turn lanes are not modelled, so
-  turn penalties have to be invented rather than derived.
+- **No public transit.** No stops, routes, trips or timetables. The `routes`
+  column is the road designation ("US 101"), not a bus line. Schedules live in
+  GTFS.
+- **No elevation**, so hills cannot be scored without an outside elevation
+  model.
+- **No traffic.** `speed_limits` are posted limits, not observed speeds.
+- **No lanes.** Junction layout and turn lanes are not modelled, so turn costs
+  have to be chosen by hand.
 
 ## Feasibility by mode
 
 | mode | possible from Overture alone | what it needs beyond the data |
 |---|---|---|
-| **Driving** | yes | a graph over segment/connector, cost = length/limit, honour `prohibited_transitions` and time-windowed access; no traffic means free-flow times only |
-| **Walking** | yes | same graph with the foot classes (`footway, pedestrian, path, steps, living_street`), step penalties, crossing penalties inferred |
-| **Cycling** | yes, roughly | bike classes plus surface and access (purpose-of-use = bicycle); hills need a DEM |
-| **Transit with date/time** | **no** | GTFS: stop_times, trips, calendars — nothing in Overture substitutes |
-| **Mixed bike/transit** | **no**, on the transit leg | GTFS plus the walking/cycling graph for access and egress |
+| **Driving** | yes | graph over segments and connectors, cost = length over limit, with turn restrictions. No traffic data, so times are free flow |
+| **Walking** | yes | the same graph over foot classes (`footway, pedestrian, path, steps, living_street`), with step and crossing costs |
+| **Cycling** | yes, roughly | bike classes plus surface and access rules. Hills need elevation data |
+| **Transit with times** | **no** | GTFS: stops, trips and calendars. Nothing in Overture replaces it |
+| **Bike plus transit** | **no**, for the transit part | GTFS, joined to the street graph at stops |
 
-Overture is derived from OpenStreetMap for these themes, so anything an OSM
-router (OSRM, Valhalla, GraphHopper) can do, an Overture-based router can do —
-those engines are the reference implementations to beat, and all three are
-C++/Rust/Java, not cgo-free Go.
+Overture comes from OpenStreetMap for these themes, so an Overture router can
+reach the same result as an OSM router (OSRM, Valhalla, GraphHopper). Those
+engines are written in C++, Rust and Java, and are the ones to compare against.
 
-## What it would take here
+## What this repository does with it
 
-1. **Extraction** (reuse `scan`): sweep `transportation/segment` and
-   `connector` for a bbox, keeping `id, connectors, class, road_flags,
-   access_restrictions, speed_limits, prohibited_transitions, geometry`. Row
-   groups are spatially clustered, so a city is a handful of megabytes. The scan
-   currently projects a fixed places column list; this needs a per-theme column
-   set.
-2. **Graph build**: nodes = connectors (dedupe by id), edges = segments with both
-   direction costs; drop edges whose access rules deny the mode at the requested
-   time.
-3. **Router**: A* with per-mode costs, turn restrictions applied on the connector
-   transitions. For a city this is enough; for a country it needs contraction
-   hierarchies or a partition-based router.
-4. **Transit**: ingest GTFS feeds (public; ~2 000 US agencies via the Mobility
-   Database), build a time-expanded graph or RAPTOR, and join it to the street
-   graph at stop locations. That is the only piece Overture cannot supply.
+`internal/where` builds a graph from `segment` and `connector` and routes with
+A*, loading only the row groups near the route. Modes are walk, bike and drive.
+Cost is distance over speed, with per-mode class rules, one-ways and access
+restrictions. Times are free flow.
+
+Not implemented: turn restrictions (they are in the data, not in the router),
+elevation, transit, and time-windowed access. A country-wide route needs
+contraction hierarchies.

@@ -1,16 +1,18 @@
 # where-am-i
 
-Answer "where is this, what's around it, and how do I get there" from
-[Overture Maps](https://overturemaps.org) data — as a REST service and as a
-stdio MCP server, in pure Go with no cgo. Four location operations, spatial
-analysis, isochrones, walk/bike/drive routing, and a scanner for whole-country
-questions..
+Answers location questions from [Overture Maps](https://overturemaps.org) data:
+what a point is inside, what is around it, and how to get there. One Go binary,
+no cgo. It runs as a REST server, as a stdio MCP server, or as a command line
+tool.
+
+Operations: `whoami`, `poi`, `categories`, `reverse`, `geocode`, `analyze`
+(geometry), `stats`, `isochrone`, `route`, `scan`.
 
 ```sh
 go build -o whereami ./cmd/whereami
-./whereami index                 # one-off: place-name index for geocode (~70 s)
+./whereami index                 # once: place-name index for geocode and -near
 
-./whereami whoami  -lat 34.0366 -lon -117.2038
+./whereami whoami  -lat 45.5231 -lon -122.6765
 ./whereami poi     -lat 37.738478 -lon -122.144079 -radius 300 -name koolfi
 ./whereami reverse -lat 37.738478 -lon -122.144079 -radius 120
 ./whereami geocode -q Kuthuparamba
@@ -19,33 +21,17 @@ go build -o whereami ./cmd/whereami
 ./whereami mcp                   # MCP over stdio
 ```
 
-## How it reads Overture
+## Data
 
-Overture publishes planet-scale GeoParquet in a public S3 bucket that answers
-unauthenticated HTTP `Range` requests, and spatially clustered row groups mean
-Parquet's own footer is a spatial index. A 500 m query prunes 511 of 512 row
-groups in an 887 MB part, so the work is reading a few megabytes well.
+Overture publishes its data on a public bucket that answers plain HTTP reads.
+Point queries read Overture's PMTiles archives. Area and bulk queries read
+GeoParquet. Everything downloaded is cached on disk, so a second run over the
+same ground costs nothing. See [Where the cache lives](#where-the-cache-lives).
 
-The naive version of that does not work: parquet reads data a few hundred bytes
-at a time, and one 1.9 MB row group took **145 HTTP GETs and 11.6 s**.
-`internal/overture/fetch.go` fetches 1 MiB blocks once, caches them (memory LRU
-plus an on-disk cache), coalesces each contiguous run of missing blocks into one
-request, and never refetches — a second process over a warm disk cache makes
-**zero** requests.
+`./whereami warm` pulls a box ahead of time. `./whereami prune` keeps the cache
+under a size limit. Both are described below.
 
-| | GETs | bytes | time |
-|---|---|---|---|
-| naive ReaderAt, one row group | 145 | 1.9 MB | 11.6 s |
-| one row group, behind the block cache | 3 | 3.15 MB | 2.2–2.9 s |
-| whole whoami query, cold | 7 | 0.92 MB | 0.7–0.8 s |
-| whole whoami query, warm | 0 | 0 | 100 ms |
-
-Point queries read the **PMTiles** archives instead, which are spatially indexed
-per tile (a z12 divisions tile is 140 KB and holds every polygon that can
-contain a fix); bulk scans read parquet. Cold latency is dominated by a ~5 MB
-parquet footer, which is why the on-disk block cache matters more than knobs.
-
-## The operations
+## Operations
 
 ### where am I
 
@@ -57,11 +43,9 @@ Old Town, Portland, Multnomah County, Oregon, United States
   in   county   Multnomah County   near neighborhood Chinatown 274.4 m
 ```
 
-Two passes from one tile read: the `division` layer's representative points say
-what is near, and the `division_area` layer is point-in-polygon tested to say
-what the fix is actually *inside*. The label names only the proven containment,
-finest first; everything else is reported as a distance. `-lang` localises it
-(see below).
+The answer lists only the areas that contain the point, finest first. Everything
+else is reported as a distance. `-lang` picks the name language. REST
+`GET /v1/whoami`, MCP `where_am_i`.
 
 ### POI search
 
@@ -71,54 +55,35 @@ $ ./whereami poi -code OAK -category airport -radius 3000 -limit 3
   OAK is Oakland San Francisco Bay Airport (37.7201,-122.2212)
       148 m  Aeropuerto Internacional Oakland airport
       148 m  OAK                              airport
-
-$ ./whereami poi -radius 300 -category restaurant -limit 3 -lat 45.5231 -lon -122.6765
-       30 m  TRAP Kitchen PDX           barbecue_restaurant
-       45 m  Holey Smokes Bbq           restaurant
-$ ./whereami poi -polygon downtown.geojson -category cafe
 ```
 
-Radius, GeoJSON polygon (holes included), **a place name** (`-near Oakland`) or
-**an airport code** (`-code ONT`), so a well-known place needs no bounding box.
-Categories match `basic_category`, `taxonomy.primary` and every level of
-`taxonomy.hierarchy`, so `restaurant` finds a `barbecue_restaurant`. `-detail` adds address/website/phone
-(repeated columns, so opt-in), `-open` filters operating places, `-name` finds a
-known business.
+Where to search, pick one:
 
-Where `-near` and `-code` get their point:
+| flag | meaning |
+|---|---|
+| `-lat` `-lon` `-radius` | circle, radius up to 50 km, default 250 m |
+| `-polygon file.geojson` | Polygon or MultiPolygon, holes included |
+| `-near Oakland` | a division name; default 10 km. Needs `./whereami index` |
+| `-code ONT` | an airport IATA or ICAO code; default 5 km |
 
-| form | source | why |
-|---|---|---|
-| `near` | the division name index, biggest population first | dozens of places are called Oakland; 440k people picks the right one |
-| `code` | a cached airport table (OurAirports, public domain) | Overture places carry a name, never an IATA/ICAO code |
+Filters: `-category` (see [Categories](#categories)), `-name` (substring),
+`-open` (operating places), `-min-conf`, `-limit`, `-detail` (address, website,
+phone).
 
-`near` takes a locality, county, region or country and defaults to a 10 km
-radius; `code` defaults to 5 km around the runway. Both then run the ordinary
-search, so the answer is still Overture places with GERS ids, and `note` says
-what the name or code resolved to even when nothing is found there. `near`
-needs the division name index (`./whereami index`, once); `code` covers
-airports, because that is what a code means.
+`-near` and `-code` work out the point themselves, so no coordinates are needed.
+The result has a `note` field that says what the name or code resolved to. An
+unknown code or an unknown place name is a 404, not an empty result.
 
-```
-GET /v1/poi?near=Oakland&category=airport&radius_m=3000
-GET /v1/poi?code=ONT&category=airport
-{"note":"ONT is Ontario International Airport (34.0560,-117.6010)", ...}
-MCP poi_search {"code":"ONT","categories":["airport"]}   or  {"near":"Oakland"}
-```
+A zero-hit search also reports `unknown_categories` and `did_you_mean` when a
+category in the request does not exist. A valid category with nothing nearby
+stays quiet.
 
-An unknown code, or a name that matches no division, is a 404 with the reason,
-not an empty result set.
-
-A zero-hit search whose category is not a category says so: the result gains
-`unknown_categories` and `did_you_mean` (a valid category with nothing nearby
-stays silent — that is a data fact, not a typo).
+REST `GET/POST /v1/poi`, MCP `poi_search`.
 
 ### Categories
 
-Which categories exist, what they are called, and what sits under what. Read
-from Overture's published taxonomy, not from the data: one JSON file per
-taxonomy release, cached on disk in the block cache so `prune` trims it and the
-next run fetches a newer one. Nothing here touches the parquet.
+Which categories exist, what they are called, and what sits under what. The list
+comes from Overture's published taxonomy, not from the place data.
 
 ```sh
 $ ./whereami categories -q dive
@@ -126,83 +91,86 @@ taxonomy 2026-10-21.0, 2 categories
   dive_bar     Dive Bar     7969  food_and_drink > alcoholic_beverage_venue > bar > dive_bar
   dive_store   Dive Store   1265  shopping > specialty_store > sporting_goods_store > dive_store
 
-$ ./whereami categories dive_bar       # one category: path, counts, children, the filter to use
-$ ./whereami categories -parent food_and_drink   # browse down
-$ ./whereami categories -parent food_and_drink -basic   # only basic_category values
-$ ./whereami categories -q '*bar'      # wildcard
-$ ./whereami categories -refresh -q cafe   # refetch the taxonomy first
+./whereami categories dive_bar                    # one category
+./whereami categories -parent food_and_drink      # browse down
+./whereami categories -parent food_and_drink -basic
+./whereami categories -q '*bar'                   # wildcard
+./whereami categories -refresh -q cafe            # refetch first
 ```
 
-`GET /v1/categories?q=&parent=&basic=&depth=&limit=` and
-`GET /v1/categories/{name}`; MCP `category_search` and `category_get`.
-`taxonomy_version` is the taxonomy's own release, which moves on a different
-schedule from the data release, so both are reported separately.
+REST `GET /v1/categories` and `GET /v1/categories/{name}`, MCP `category_search`
+and `category_get`. `taxonomy_version` is the taxonomy's release. It moves on a
+different schedule from the data release, so both are reported.
 
 | field | meaning |
 |---|---|
-| `name` | the category name — pass it to `poi -category` unchanged |
-| `path` | root first, ending with `name`; the shape of `taxonomy.hierarchy` in the data |
+| `name` | the category name; pass it to `poi -category` as is |
+| `path` | root first, ending with `name`; matches `taxonomy.hierarchy` in the data |
 | `is_basic` | one of the 298 values `basic_category` takes |
-| `basic_category` | the basic category this one rolls up to (`dive_bar` → `bar`) |
-| `places` / `places_below` | places filed under exactly this category, and at or below it, planet-wide for the release |
-| `children` / `child_names` | how many, and their names (names only on `/v1/categories/{name}`) |
-| `search.categories` | the filter this category stands for: it matches itself and everything under it |
+| `basic_category` | the basic category this one rolls up to: `dive_bar` → `bar` |
+| `places` / `places_below` | places under this category exactly, and at or below it |
+| `children` / `child_names` | count, and the names (names only on `/v1/categories/{name}`) |
+| `search.categories` | the filter for this category; also matches everything under it |
 
-Matching: a term with no `*` must be the whole name, case- and
-separator-insensitive (`dive_bar`, `Dive Bar`, `dive-bar` are one term); `*`
-stands for any run of characters and is anchored at the start unless it begins
-with one — `dive*`, `*bar`, `d*b*r`. The same rule applies to `-category`
-filters, so `poi -category '*bar'` works. `-name` and `scan -names` remain plain
-substrings, which are wildcards at both ends already. A search that matches
-nothing returns `did_you_mean`, by shortening the term until it hits something.
-
-| query | row groups | GETs | bytes | time |
-|---|---|---|---|---|
-| 300 m radius, warm | 1 / 512 | 0 | 0 | 270 ms |
-| 300 m radius, cold | 1 / 512 | 6 | 8.1 MB | 11.7 s |
-| 5 km radius, cold | 7 / 512 | 12 | 12.6 MB | 13.4 s |
+Matching: a term with no `*` must be the whole name, ignoring case and
+separators, so `dive_bar`, `Dive Bar` and `dive-bar` are the same term. A `*`
+stands for any run of characters and is anchored at the start unless it starts
+with one: `dive*`, `*bar`, `d*b*r`. The same rule applies to `-category`, so
+`poi -category '*bar'` works. `-name` and `scan -names` are plain substrings. A
+search that finds nothing returns `did_you_mean`.
 
 ### Reverse geocode
 
-Nearest address points from the `addresses` theme (row groups pruned to the
-radius, capped at 2 km) plus the administrative chain, so the answer reads in
-context: `599 MACARTHUR BL, 4 m away, in San Leandro, Alameda County`. "No
-address within the radius" is a valid, explicit answer.
+Nearest address points plus the administrative chain.
+
+```sh
+$ ./whereami reverse -lat 37.738478 -lon -122.144079 -radius 120
+599 MACARTHUR BL
+  fix 37.73848,-122.14408  release 2026-12-16.0
+  nearest address 4 m
+  in   country       United States
+  in   region        California
+  in   county        Alameda County
+  in   locality      San Leandro
+  near neighborhood  Elmhurst
+```
+
+Radius is capped at 2 km. "No address within the radius" is a normal answer.
+REST `GET /v1/reverse`, MCP `reverse_geocode`.
 
 ### Geocode
 
-Place names come from a built-once index of 3 581 312 divisions: exact, then
-prefix, then substring, then a small spelling correction, so `Kuthuparamba`
-finds Overture's *Koothuparamba*. Ties come back by population, biggest first —
-there are dozens of places called Oakland and the answer starts with the one in
-California — with `population` in each hit's components. Street addresses come
-from the `addresses` theme and need a focus point — 477 M addresses cannot be
-searched by name globally.
+Place names resolve worldwide. Street addresses need a focus point.
+
+```sh
+$ ./whereami geocode -q Kuthuparamba
+  0.50  admin  Koothuparamba, IN   11.82979,75.56531
+```
+
+Name search runs exact, then prefix, then substring, then a small spelling
+correction. Ties come back by population, biggest first, so `Oakland` returns
+Oakland, California first. Each hit has `population` in its components. REST
+`GET /v1/geocode`, MCP `geocode`.
 
 ### Spatial analysis
 
-The engine is [`peterstace/simplefeatures`](https://github.com/peterstace/simplefeatures)
-(pure Go, JTS-derived overlay); `internal/geom` wraps it and handles the one
-thing the library cannot know: our coordinates are degrees and the question is
-in metres.
-
 ```sh
 $ ./whereami analyze -lat 37.738478 -lon -122.144079 -buffer 500
-buffer: 784137 m2 (0.7841 km2)  3140 m  33 vertices      # π·500² = 785398
+buffer: 780361 m2 (0.7804 km2)  3137 m perimeter/length  33 vertices  within 2.50 m of a true circle
 $ ./whereami analyze -op intersect -buffer 800 -b box.geojson -lat 37.738478 -lon -122.144079
-intersect: 967806 m2 (0.9678 km2)  3891 m
-$ ./whereami analyze -op buffer_geodesic -lat 65 -lon 0 -buffer 5000
-buffer_geodesic: 77526870 m2  33 vertices  [on the sphere: 77526864 m2]
+intersect: 967806 m2 (0.9678 km2)  3891 m perimeter/length
 ```
 
-Buffers between 4 and 256 vertices, chosen from a tolerance rather than a
-constant: the chord error is `r(1−cos(π/4q))` for `q` segments per quadrant, so
-the default 0.5% of the radius gives 8 segments per quadrant (33 points, 0.7%
-area error) at *every* scale, and a tolerance at or above the radius gives the
-4-point square a 1 m buffer deserves. `buffer_geodesic` samples the circle with
-Vincenty's direct formula, so each vertex is an exact ellipsoidal destination
-and the shape is right at any latitude; it reports the area on the sphere next
-to the planar one.
+Operations: `buffer`, `buffer_geodesic`, `intersect`, `union`, `difference`,
+`simplify`, `measure`. Input is GeoJSON, a ref, or an Overture id, and the same
+holds for the second shape.
+
+Areas and lengths are computed on a flat approximation around the shape, which
+is right at city scale. `buffer_geodesic` puts a point buffer on the sphere and
+reports the spherical area next to the flat one. Buffer vertex counts follow a
+tolerance: `-tolerance`, default 0.5% of the radius.
+
+REST `POST /v1/geometry`, MCP `geometry_op`.
 
 ### Isochrone
 
@@ -211,92 +179,57 @@ $ ./whereami isochrone -from 34.04779886,-117.21945157 -minutes 10 -mode walk
 10 min walk from 34.04780,-117.21945: 34 junctions, 0.98 km2 reachable
 ```
 
-Load what the budget could reach (radius = budget × fastest speed), Dijkstra to
-the cutoff, convex hull of the reachable junctions: 10 minutes is 0.98 km² on
-foot, 14.0 km² by bike, 198.5 km² by car — the ratios track the speeds. The hull
-is the honest weakness: it fills concavities such as a river with one bridge.
+Returns the area reachable from a point within a time budget, for walk, bike or
+drive. The shape is a convex hull of the reachable junctions, so it fills in
+concavities. No REST endpoint.
 
 ### Routing
 
-Connectors are the nodes and segments the edges, straight from the
-transportation theme — no OSM file involved.
-
 ```sh
-$ whereami route -from 34.04779886,-117.21945157 -to 34.05834824836519,-117.18221957293684 -mode bike
-bike route: 4007 m, 14.8 min, 38 nodes (snapped 72 m / 46 m)
+$ ./whereami route -from 34.04779886,-117.21945157 -to 34.05824824836519,-117.18221957293684 -mode bike
+bike route: 4007 m, 14.8 min, 38 nodes (snapped 72 m / 54 m)
    1644 m  6.1 min  Barton Road
    1755 m  6.5 min  Brookside Avenue
-    268 m  1.0 min  West Citrus Avenue
-    339 m  1.3 min  Orange Street
 ```
 
-Against OSRM on the same pairs: 4 007 m vs 4 092 m (Redlands bike), 1 238 m vs
-1 215 m (Portland walk), 1 256 m vs 1 275 m (Portland drive) — distances within
-2%, which is the check that the graph is the right graph. Times are free-flow
-only (no turn penalties, signals or congestion), so driving is optimistic
-downtown; that is the cost model, not the search.
+Modes are `walk`, `bike`, `drive`. The route lists the streets it used, with
+metres and minutes for each. Times are free flow: no signals, congestion, turn
+penalties or elevation.
 
-The network is pulled **on demand**: the row groups around both ends, then A*,
-then widening around the six settled nodes that came closest to the destination
-when there is no path. Portland → Gresham is 4 loads, 190 k segments, 7 s warm;
-every row group read is kept as a part file, so the next route over that ground
-reads nothing. Snapping is component-aware, because the nearest node to a point
-in a parking lot is usually a two-node driveway stub.
-
-#### Your own traversal cost
-
-`-weight` takes a JavaScript file (run in [goja](https://github.com/dop251/goja),
-pure Go) defining `weight(t)`, a multiplier on an edge's travel time:
-
-```js
-// The UPS rule.
-function weight(t) {
-  if (t.turn_deg < -45) return 15;
-  return 1;
-}
-```
-
-| weight | route | real time | search objective |
-|---|---|---|---|
-| none | 4 007 m straight through downtown | 4.8 min | 4.8 min |
-| no left turns | 7 126 m via California St and the 10 | 6.3 min | 6.6 min |
-| 1 km downtown budget | 8 235 m around the edge | 6.8 min | 18.8 min |
-
-`t` carries `metres`, `seconds`, `class`, `name`, `from`/`to`, `prev_class`,
-`prev_name` and `turn_deg` (signed, positive right). Two kinds of memory:
-**`journey`** is one object per routing run (totals, caches, seen sets), and
-**`t.state`** is per *path* — forked from the predecessor, committed only if the
-candidate wins, so one branch's left turns cannot leak into another's. That is
-what makes "at most two left turns" or "no more than a kilometre downtown"
-correct rather than approximate. Runnable copies:
-[`examples/weights/`](examples/weights).
+`-weight file.js` replaces the travel-time cost with a JavaScript function
+`weight(t)` that returns a multiplier. `t` describes the edge and the turn:
+`metres`, `seconds`, `class`, `name`, `from`, `to`, `prev_class`, `prev_name`,
+`turn_deg`. `t.state` holds memory for one route. Examples:
+[`examples/weights/`](examples/weights). No REST endpoint.
 
 ### Scanning a country
 
-`poi_search` is built for a bounded area; finding *every* Denny's in the US
-needs the other shape — read three columns over the whole country once and keep
-matching rows:
+`poi` searches a bounded area. `scan` reads a whole region once and keeps the
+rows that match.
 
 ```sh
 $ whereami scan -bbox -125,24,-66,50 -name "denny's,dennys,la quinta" -workers 8 -out us.json
 1952/1952 row groups scanned (0 from cache), 4585 matches, 2678.1 MB, 5m20s
 ```
 
-Resumable per row group (an interrupted sweep continues), several patterns per
-pass, and about 15× cheaper than the same ground through `poi_search`. Worked
-example with caveats: [docs/dennys-la-quinta.md](docs/dennys-la-quinta.md) — 101
-Denny's/La Quinta pairs within 250 m, median 94 m.
+Accepts several name patterns per pass and resumes after an interruption. Use it
+instead of `poi` when the area is bigger than a few tens of kilometres. Worked
+example: [docs/dennys-la-quinta.md](docs/dennys-la-quinta.md). No REST endpoint.
 
-## Handles, so you rarely send GeoJSON twice
+### Counting places
 
-Every result carries **`ref`** (`geo_…`, the hash of the geometry's text, stored
-under `<cache>/shapes` and capped at 2 000 files), and every input that takes a
-geometry accepts a ref. Results also carry Overture ids plus a **handle** that
-packs the id and its hint together:
+`./whereami stats` counts places inside an area and returns a histogram by
+category, the area, and the density. REST `POST /v1/stats`, MCP `poi_stats`.
+
+## Refs and handles
+
+Every result that contains a shape carries a `ref` such as `geo_aed1513ef502`.
+Pass the ref back instead of resending the GeoJSON. Every result also carries
+Overture ids with a handle that bundles the id and where to look for it:
 
 ```
-ove:<kind>:<id>;<geohash>     extended: locates itself
-ov:<kind>:<id>                plain: needs hint_lat/hint_lon
+ove:<kind>:<id>;<geohash>     complete: enough to look the feature up
+ov:<kind>:<id>                needs hint_lat and hint_lon
 ```
 
 ```sh
@@ -306,72 +239,30 @@ $ ./whereami analyze -op buffer -handle 'ove:place:9fe29ef4-…;9q9nsw1' -meters
 buffer: 70233 m2  941 m  source place  ref geo_aed1513ef502
 ```
 
-| id | from | resolves to | how |
-|---|---|---|---|
-| `division_id` | `where_am_i`, `geocode`, `reverse_geocode` | polygon | divisions tiles, stitched across tile clips |
-| `gers_id` (place) | `poi_search` | point | the z14 places tile at the hint |
-| `gers_id` (address) | `reverse_geocode` | point | the address row group at the hint |
-| `ref` (`geo_…`) | any geometry result | geometry | the shape store |
+| id | from | resolves to |
+|---|---|---|
+| `division_id` | `where_am_i`, `geocode`, `reverse_geocode` | polygon |
+| `gers_id` (place) | `poi_search` | point |
+| `gers_id` (address) | `reverse_geocode` | point |
+| `ref` (`geo_…`) | any geometry result | geometry |
 
-The hint is a 7-character geohash (~150 m) because it only has to choose a tile,
-and the kind stays in the string because it decides which archive is opened:
-inferring it would mean fetching a 5 MB places tile to find a division that
-lives in a 140 KB one. Without a hint there is nothing to look in — Overture is
-indexed spatially, so an id alone means scanning 99 M places.
+Overture is indexed by location, not by id, so an id alone cannot be looked up.
+The geohash in the handle says which area to read. Without one, pass
+`hint_lat` and `hint_lon`.
 
 ## Names in other languages
 
-Overture keys names by BCP-47-ish tags — a language with optional script and
-region (`ml`, `en`, `zh-Hans`, `zh-Hant-HK`, `pt-BR`). There are no `en_US`
-keys: `en_US` falls back to `en`, `ml_IN` to `ml`.
+Names use language tags such as `ml`, `en`, `zh-Hans`, `pt-BR`. A tag falls back
+to its parents (`en_US` reads `en`), then to the primary name.
 
 ```sh
 $ ./whereami whoami -lat 11.82979 -lon 75.56531 -lang ml
 കണ്ണൂര്‍ ജില്ല, കേരളം, ഇന്ത്യ
-$ ./whereami whoami -lat 37.738478 -lon -122.144079 -lang ml,en
-San Leandro, അൽമേഡ കൌണ്ടി, കാലിഫോർണിയ, അമേരിക്കന്‍ ഐക്യനാടുകൾ
 ```
 
-Each tag falls back through its parents, then to any subtag of the same
-language, then to a language-tagged rule, then to the primary name, and every
-division reports `name_lang` so a caller can see where it fell back. San Leandro
-the city exists only in English; Alameda County has a Malayalam name. What the
-three references actually carry:
-
-| feature | languages |
-|---|---|
-| Koothuparamba (locality) | `ml`, `en`, `kn`, `ta`, `te` |
-| Kannur (county) | ~20, incl. `ml` |
-| Alameda County | ~80, incl. `ml`, `zh-Hans`, `es`, `vi` |
-| California (region) | ~200, incl. `zh-Hant-HK` vs `zh-Hant-TW` |
-| Redlands (city) | `ko`, `zh`, `sr-Cyrl`, `uk`, `ja` |
-
-`geocode -lang` works too, for the languages the index was built with
-(`index -languages en,ml,zh-Hans,es`), and a Malayalam query finds the place
-through the trigram index rather than a scan.
-
-The index (`divisions-<release>.idx`) is a fixed-size record table plus a
-trigram table, loaded by slicing a mapping:
-
-| query | path | peak RSS | time |
-|---|---|---|---|
-| `Kerala` | exact/prefix | 21 MB | 8 ms |
-| `leandro` | substring | 21 MB | 10 ms |
-| `കൂത്തുപറമ്പ്` | localized name | 64 MB | 12 ms |
-| `Kuthuparamba` | spelling correction | 144 MB | 13 ms |
-
-## Working offline
-
-```sh
-$ whereami warm -lat 37.738478 -lon -122.144079 -radius 1000
-warmed 6 division tiles, 3 place row groups, 1 address row groups: 18.5 MB in 7.7s
-$ whereami prune -max 2048        # trim the block cache: other releases, then oldest
-```
-
-After `warm`, whoami, poi and reverse in that box report **0 GETs**. `prune`
-keeps the cache bounded (it went 611 → 314 MB on this machine and a second run
-is a no-op), and queries carry a byte budget (32 MB default) plus a global
-in-flight cap, so a burst cannot open unbounded requests.
+Every division reports `name_lang`, so a caller can see which language was used.
+`geocode -lang` works for the languages the index was built with:
+`./whereami index -languages en,ml,zh-Hans`.
 
 ## REST and MCP
 
@@ -385,61 +276,53 @@ in-flight cap, so a burst cannot open unbounded requests.
 | `POST /v1/geometry` | `geometry_op` | `analyze` |
 | `POST /v1/stats` | `poi_stats` | `stats` |
 
-Both surfaces share the request and response types in `internal/api`, so they
-cannot drift. The MCP server is stdio — stdout carries JSON-RPC only, every
-diagnostic goes to stderr — and tool inputs are flattened scalars, because an
-LLM fills in `lat`/`lon` better than a nested point:
+REST and MCP share the types in `internal/api`, so their shapes match. MCP runs
+over stdio: stdout carries JSON-RPC only and logs go to stderr. Tool inputs are
+flat fields such as `lat` and `lon`.
 
 ```json
 {"mcpServers": {"whereami": {"command": "whereami", "args": ["mcp"]}}}
 ```
 
-Each tool returns a one-line text summary plus the full structured result, and
-errors come back as `isError` results rather than protocol errors.
+Each MCP tool returns a short text summary plus the full structured result.
+Errors are returned as `isError` results, not protocol errors.
 
 ## Limits
 
-- **Planar by default.** Buffers, areas and lengths are computed on an
-  equirectangular plane about the geometry's centre: within 1% at city scale,
-  wrong for a continent. `buffer_geodesic` fixes that for *points*; buffering a
-  shape on the ellipsoid is not implemented.
-- **No topology repair.** A self-intersecting ring is rejected at parse
-  (`polygon ring not simple`) rather than repaired, so invalid input fails loudly
-  instead of returning nonsense. `simplefeatures` v0.60 has no `MakeValid`.
-- **Isochrones are hulls**, so they fill concavities.
-- **Routing** has walk/bike/drive, on-demand loading and pluggable costs, but no
-  turn restrictions (`prohibited_transitions` is in the data, not the router), no
-  elevation, no GTFS transit, no access time windows, and free-flow speeds only.
-  A country needs contraction hierarchies.
-- **Not streaming.** A polygon search reads the row groups intersecting its
-  bbox; a continental polygon is many of them.
-- **Codes are airports only.** Overture places carry names, not codes, so the
-  code table is OurAirports: 9k IATA codes and the large/medium ICAO idents. A
-  UNESCO site is found by name through `near`, in the area you name, not by an
-  ID of its own.
-- **Same names rank by population**, which is right for Oakland and wrong for a
-  small town with a famous namesake. Pass a focus point, or `near`, to break the
-  tie yourself.
-- **Map data, not a map.** Overture is CDLA-Permissive-2.0 and derived from OSM,
-  so a router over it agrees with an OSM router because it is the same data.
+- Areas and lengths use a flat approximation. They are close at city scale and
+  wrong across a continent. `buffer_geodesic` measures point buffers on the
+  round Earth.
+- A self-intersecting polygon is rejected, not repaired, so bad input fails
+  loudly.
+- Isochrone shapes are convex hulls, so they fill in bays and other inlets.
+- Routing has no turn restrictions, no elevation, no transit and no time
+  windows, and times are free flow. Region by region only, not a whole country.
+- A large polygon search reads everything it touches, so continental polygons
+  are slow.
+- Airport codes come from OurAirports, which covers airports only. A heritage
+  site is found by name with `near`.
+- Same-name places rank by population. That is right for Oakland and wrong for a
+  small town that shares a name with a big city.
+- Overture data is CDLA-Permissive-2.0 and comes from OpenStreetMap, so routes
+  agree with OSM-based routers.
 
 ## Layout
 
 ```
-cmd/whereami          whoami poi reverse geocode stats analyze isochrone route
-                      scan tile warm prune index serve mcp bench info
-internal/overture     catalog STAC · fetch ranged ReaderAt + block cache
-                      parquet footer/pruning · rows column projection
-internal/pmtiles      PMTiles v3: Hilbert TileID, directories, tiles
-internal/mvt          Mapbox vector tiles: protobuf, geometry commands
-internal/geo          rect, haversine, WKB, point-in-polygon
-internal/geom         simplefeatures wrapper: buffer, overlay, geodesic, area
-internal/where        whoami · poi · reverse · geocode · index · scan · transport
-                      (graph, A*, modes) · router (on-demand) · cost/goja · shapes
-internal/taxonomy     the place category tree, cached with the blocks
-internal/codes        airport IATA/ICAO codes to points, cached with the blocks
+cmd/whereami          one file per command: whoami poi categories reverse geocode
+                      stats analyze isochrone route scan tile warm prune index
+                      serve mcp bench info
+internal/overture     catalog, HTTP fetcher, block cache, parquet reading
+internal/pmtiles      PMTiles v3: tile ids, directories, tiles
+internal/mvt          Mapbox vector tiles
+internal/geo          rect, distance, WKB, point in polygon
+internal/geom         geometry engine: buffer, overlay, area, geodesic
+internal/where        the operations: whoami · poi · reverse · geocode · index ·
+                      scan · transport · router · cost · shapes
+internal/taxonomy     the place category tree, and its cache
+internal/codes        airport codes to points, and its cache
 internal/api          shared types, REST handlers, MCP tools
-docs/                 routing feasibility study, worked analysis
+docs/                 worked analysis, routing study
 ```
 
 ## Tests
@@ -448,14 +331,7 @@ docs/                 routing feasibility study, worked analysis
 go test ./...
 ```
 
-The fetch tests assert the properties that matter against an `httptest` server:
-one small read is one GET, a cached read is no GET, a small read straddling a
-block boundary does not drag in its neighbours, a large read is one GET, a fresh
-process over a warm disk cache makes no requests, and cache entries from
-different block sizes never mix. `internal/where` covers the merge rules, POI
-filtering, handle parsing, the router's mode filtering, one-ways and snapping,
-the JavaScript cost hook and its path state. Two opt-in tests check the network
-paths against a saved blob:
+Most tests use no network. Two check the download paths against a saved file:
 
 ```sh
 WHEREAMI_URL=… WHEREAMI_REF=/tmp/z0.tile go test ./internal/overture -run Remote
@@ -464,32 +340,30 @@ WHEREAMI_PMTILES=… WHEREAMI_REF=/tmp/z0.tile go test ./internal/pmtiles -run R
 
 ## License
 
-[MIT](LICENSE), © 2026 Jason Scheirer. Use it, sell it, sublicense it; keep the
-copyright notice. Earlier commits were under PolyForm Noncommercial 1.0.0.
+[MIT](LICENSE), © 2026 Jason Scheirer. Keep the copyright notice. Earlier
+commits were under PolyForm Noncommercial 1.0.0.
 
-Third-party modules keep their own licenses ([THIRD_PARTY.md](THIRD_PARTY.md)),
-and the data does too: Overture places under CDLA-Permissive-2.0 with per-source
-attribution, the place taxonomy under CC BY 4.0, the airport codes public domain
-— serving any of it is governed by those terms, not by this repository's
-license.
+The data keeps its own terms ([THIRD_PARTY.md](THIRD_PARTY.md)): Overture places
+under CDLA-Permissive-2.0 with per-source attribution, the place taxonomy under
+CC BY 4.0, the airport codes public domain.
 
 ## Where the cache lives
 
-`$WHEREAMI_CACHE`, or else the platform cache directory — `$XDG_CACHE_HOME/whereami`
-(or `~/.cache/whereami`) on Linux, `~/Library/Caches/whereami` on macOS,
-`%LocalAppData%\whereami` on Windows. Everything on disk is under that one
-directory, and every one of the paths below can be redirected per command with a
-flag (`-disk`, `-parts`) where the command takes one.
+`$WHEREAMI_CACHE`, or the platform cache directory: `~/.cache/whereami` on Linux,
+`~/Library/Caches/whereami` on macOS, `%LocalAppData%\whereami` on Windows.
+Most commands take `-disk` to point somewhere else, and `scan` takes `-parts`.
 
 | path | what | safe to delete |
 |---|---|---|
-| `blocks/` | fetched object-store blocks, keyed `<url-hash>-<block-size>/<block>.bin` | yes — refetched |
-| `catalog/` | STAC documents (release, part lists) | yes — refetched |
-| `index/divisions-<release>.idx` | the place-name index (~490 MB, one per release) | yes — rebuilt by `whereami index` |
-| `shapes/` | `geo_…` geometry references (capped at 2 000 files) | yes — refs then expire |
-| `transport/{segment,connector}/` | routing parts, one file per row group | yes — refetched |
-| `scan/places/` | scan parts, one file per row group | yes — rescan |
+| `blocks/` | downloaded blocks, keyed by URL and block size | yes, and refetched |
+| `catalog/` | release and part lists | yes, and refetched |
+| `blocks/codes/` | airport code table | yes, and refetched |
+| `index/divisions-<release>.idx` | the place-name index, ~490 MB | yes, `whereami index` rebuilds it |
+| `shapes/` | `geo_…` refs, capped at 2000 files | yes, refs then expire |
+| `blocks/taxonomy/` | the category tree | yes, and refetched |
+| `transport/{segment,connector}/` | routing parts | yes, and refetched |
+| `scan/places/` | scan parts | yes, and rescanned |
 
-The block cache is the one that grows: 4.1 GB on this machine after a
-country-wide sweep. `whereami prune -max 2048` trims it by size and drops blocks
-from releases other than the current one; `prune -dry-run` shows what it would do.
+The block cache grows the most. `whereami prune -max 2048` trims it to 2 GB and
+drops blocks from other releases. `prune -dry-run` shows the result without
+deleting anything.
