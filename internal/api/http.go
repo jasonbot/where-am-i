@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -28,6 +29,22 @@ func Handler(svc Service) http.Handler {
 	})
 	mux.HandleFunc("GET /v1/poi", handlePOI(svc))
 	mux.HandleFunc("POST /v1/poi", handlePOI(svc))
+	mux.HandleFunc("GET /v1/categories", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		req := CategoryRequest{
+			Query:  q.Get("q"),
+			Parent: q.Get("parent"),
+			Basic:  q.Get("basic") == "true",
+			Depth:  int(atof(q.Get("depth"))),
+			Limit:  int(atof(q.Get("limit"))),
+		}
+		res, err := svc.Categories(r.Context(), req)
+		respond(w, res, err)
+	})
+	mux.HandleFunc("GET /v1/categories/{name}", func(w http.ResponseWriter, r *http.Request) {
+		res, err := svc.Categories(r.Context(), CategoryRequest{Name: r.PathValue("name")})
+		respond(w, res, err)
+	})
 	mux.HandleFunc("GET /v1/reverse", func(w http.ResponseWriter, r *http.Request) {
 		p, ok := pointParam(w, r)
 		if !ok {
@@ -118,7 +135,11 @@ func pointParam(w http.ResponseWriter, r *http.Request) (Point, bool) {
 
 func respond(w http.ResponseWriter, v any, err error) {
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		code := http.StatusBadRequest
+		if errors.Is(err, ErrNotFound) {
+			code = http.StatusNotFound
+		}
+		writeError(w, code, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, v)

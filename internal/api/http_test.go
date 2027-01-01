@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -29,6 +30,16 @@ func (f *fakeService) GeometryOp(ctx context.Context, req GeometryRequest) (Geom
 }
 func (f *fakeService) PolygonStats(ctx context.Context, req StatsRequest) (StatsResult, error) {
 	return StatsResult{Release: "test", Count: 0}, nil
+}
+func (f *fakeService) Categories(ctx context.Context, req CategoryRequest) (CategoryResult, error) {
+	if req.Name == "nope" {
+		return CategoryResult{}, fmt.Errorf("%w: unknown category %q", ErrNotFound, req.Name)
+	}
+	name := req.Name
+	if name == "" {
+		name = req.Query
+	}
+	return CategoryResult{TaxonomyVersion: "test", Count: 1, Items: []Category{{Name: name}}}, nil
 }
 
 func TestWhoAmIHandler(t *testing.T) {
@@ -140,5 +151,41 @@ func TestHealthz(t *testing.T) {
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", res.StatusCode)
+	}
+}
+
+func TestCategoriesHandler(t *testing.T) {
+	srv := httptest.NewServer(Handler(&fakeService{}))
+	defer srv.Close()
+
+	res, err := http.Get(srv.URL + "/v1/categories?q=dive&limit=3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got CategoryResult
+	if err := json.NewDecoder(res.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || got.Count != 1 || got.Items[0].Name != "dive" {
+		t.Fatalf("%d %+v", res.StatusCode, got)
+	}
+
+	res, err = http.Get(srv.URL + "/v1/categories/dive_bar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := json.NewDecoder(res.Body).Decode(&CategoryResult{}); got != nil {
+		t.Fatal(got)
+	}
+	res.Body.Close()
+
+	res, err = http.Get(srv.URL + "/v1/categories/nope")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown category = %d, want 404", res.StatusCode)
 	}
 }

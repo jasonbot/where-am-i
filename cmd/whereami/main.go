@@ -60,6 +60,8 @@ func main() {
 		err = runStats(os.Args[2:])
 	case "poi":
 		err = runPOI(os.Args[2:])
+	case "categories":
+		err = runCategories(os.Args[2:])
 	case "tile":
 		err = runTile(os.Args[2:])
 	case "whoami":
@@ -85,6 +87,7 @@ func usage() {
 commands:
   whoami   report the administrative chain around a fix
   poi      search places by radius or polygon, filtered by category
+  categories  list, search and describe the place categories -category accepts
   analyze  geometry ops on GeoJSON: buffer, intersect, union, difference, measure
   stats    count places inside an area, by category, with density
   scan     batch sweep of a region for places by name, resumable per row group
@@ -95,8 +98,8 @@ commands:
   index    build the division name index (one pass over the divisions theme)
   warm     pull a region's tiles and row groups so it works offline
   prune    trim the block cache: other releases, then oldest blocks over the cap
-  serve    REST server: /v1/whoami, /v1/reverse, /v1/geocode, /v1/poi, /v1/geometry, /v1/stats
-  mcp      MCP over stdio: where_am_i, reverse_geocode, geocode, poi_search, geometry_op, poi_stats
+  serve    REST server: /v1/whoami, /v1/reverse, /v1/geocode, /v1/poi, /v1/categories, /v1/geometry, /v1/stats
+  mcp      MCP over stdio: where_am_i, reverse_geocode, geocode, poi_search, category_search, category_get, geometry_op, poi_stats
   bench    time one point-radius POI query end to end (cold, then warm)
   info     list parquet parts for a theme/type and their extents
   tile     dump a theme's PMTiles tile for a point, zoom by zoom

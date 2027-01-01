@@ -21,3 +21,11 @@ Overture Maps data is published by the Overture Maps Foundation under
 **CDLA-Permissive-2.0**, with per-source attribution terms that travel with the
 data. This repository reads and caches it but does not relicense it: anything you
 serve from a cache of Overture data is subject to those terms, not to LICENSE.
+
+The Overture **place taxonomy** (`internal/taxonomy`) is a separate artefact
+with a separate licence: CC BY 4.0, © Overture Maps Foundation, from
+`OvertureMaps/web-tools`
+(`tools/taxonomy-explorer/public/taxonomy/<version>/taxonomy.json`). This
+repository downloads it into its cache rather than vendoring it, and must be
+attributed wherever the categories are served. It is not covered by
+CDLA-Permissive-2.0, which applies to the place data, not to the category list.

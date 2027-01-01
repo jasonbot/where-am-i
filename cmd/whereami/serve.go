@@ -19,7 +19,7 @@ import (
 func buildService(release string, block int64, disk string, debug bool) *where.Service {
 	f := overture.NewFetcher(overture.FetchOptions{BlockSize: block, Dir: disk})
 	af := overture.NewFetcher(overture.FetchOptions{BlockSize: 128 << 10, Dir: disk})
-	svc := &where.Service{Cat: newCatalog(release), Fetch: f, ArchiveFetch: af, IndexDir: cacheDir()}
+	svc := &where.Service{Cat: newCatalog(release), Fetch: f, ArchiveFetch: af, IndexDir: cacheDir(), TaxDir: disk}
 	if debug {
 		svc.Debug = func(format string, a ...any) { fmt.Fprintf(os.Stderr, "  · "+format+"\n", a...) }
 	}
@@ -49,7 +49,7 @@ func runServe(args []string) error {
 		<-ctx.Done()
 		_ = srv.Shutdown(context.Background())
 	}()
-	fmt.Fprintf(os.Stderr, "whereami serving %s (GET /v1/whoami, /v1/reverse, /v1/geocode, /v1/poi)\n", *addr)
+	fmt.Fprintf(os.Stderr, "whereami serving %s (GET /v1/whoami, /v1/reverse, /v1/geocode, /v1/poi, /v1/categories)\n", *addr)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		return err
 	}

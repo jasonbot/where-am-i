@@ -13,6 +13,7 @@ import (
 
 	"github.com/jasonbot/where-am-i/internal/geo"
 	"github.com/jasonbot/where-am-i/internal/overture"
+	"github.com/jasonbot/where-am-i/internal/taxonomy"
 	"github.com/parquet-go/parquet-go"
 )
 
@@ -197,7 +198,7 @@ func scanRowGroup(d *overture.Dataset, rg int, rect geo.Rect, pats []string, cat
 			return
 		}
 		cat := str(v[idx["basic_category"]])
-		if len(cats) > 0 && !containsFold(cats, cat) {
+		if len(cats) > 0 && !matchAnyCategory(cats, cat) {
 			return
 		}
 		out = append(out, Match{
@@ -216,6 +217,17 @@ func matchAny(normalized string, pats []string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// matchAnyCategory reports whether a category passes the requested filters,
+// wildcards included.
+func matchAnyCategory(want []string, category string) bool {
+	for _, w := range want {
+		if taxonomy.Match(w, category) {
+			return true
+		}
+	}
+	return false
 }
 
 func containsFold(list []string, v string) bool {

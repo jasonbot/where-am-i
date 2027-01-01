@@ -82,7 +82,7 @@ func Reap(opt ReapOptions) (ReapStats, error) {
 			var freed int64
 			var n int
 			_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-				if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".bin") {
+				if err != nil || d.IsDir() || !isCacheFile(d.Name()) {
 					return nil
 				}
 				if info, err := d.Info(); err == nil {
@@ -107,7 +107,7 @@ func Reap(opt ReapOptions) (ReapStats, error) {
 			continue
 		}
 		for _, f := range sub {
-			if f.IsDir() || !strings.HasSuffix(f.Name(), ".bin") {
+			if f.IsDir() || !isCacheFile(f.Name()) {
 				continue
 			}
 			info, err := f.Info()
@@ -152,6 +152,13 @@ func Reap(opt ReapOptions) (ReapStats, error) {
 		}
 	}
 	return st, nil
+}
+
+// isCacheFile reports whether a file in the cache directory counts toward the
+// cap. Blocks are .bin; small side artefacts kept beside them (the place
+// taxonomy) are .json, and are evicted with them so they get refetched.
+func isCacheFile(name string) bool {
+	return strings.HasSuffix(name, ".bin") || strings.HasSuffix(name, ".json")
 }
 
 // releaseInDir reads the URL a block directory caches and extracts its release.

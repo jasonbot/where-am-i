@@ -6,11 +6,13 @@
 //	Reverse       ->  GET /v1/reverse    ->  reverse_geocode
 //	WhoAmI        ->  GET /v1/whoami     ->  where_am_i
 //	POI           ->  POST /v1/poi       ->  poi_search
+//	Categories    ->  GET /v1/categories ->  category_search
 package api
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 )
 
 // Service is the four operations both transports expose.
@@ -21,7 +23,12 @@ type Service interface {
 	POI(ctx context.Context, req POIRequest) (POIResult, error)
 	GeometryOp(ctx context.Context, req GeometryRequest) (GeometryResult, error)
 	PolygonStats(ctx context.Context, req StatsRequest) (StatsResult, error)
+	Categories(ctx context.Context, req CategoryRequest) (CategoryResult, error)
 }
+
+// ErrNotFound marks an error as a missing referent rather than a bad request,
+// so the REST layer can answer 404 and MCP can say so plainly.
+var ErrNotFound = errors.New("not found")
 
 // Point is a lon/lat pair.
 type Point struct {
@@ -152,6 +159,11 @@ type POIResult struct {
 	Items   []POIHit `json:"items"`
 	// Truncated is set when the request hit a row-group or byte budget.
 	Truncated bool `json:"truncated,omitempty"`
+	// UnknownCategories is set when a category in the request is not a category
+	// at all, which is a typo rather than an empty neighbourhood.
+	UnknownCategories []string `json:"unknown_categories,omitempty"`
+	// DidYouMean maps each unknown category to category names close to it.
+	DidYouMean map[string][]string `json:"did_you_mean,omitempty"`
 }
 
 // GeometryRequest is one analytical operation on GeoJSON input.
@@ -236,4 +248,47 @@ type StatsResult struct {
 	Items         []POIHit        `json:"items,omitempty"`
 	Truncated     bool            `json:"truncated,omitempty"`
 	Note          string          `json:"note,omitempty"`
+}
+
+// CategoryRequest asks about the taxonomy: one category by exact name, a search
+// term, or the children of a category.
+type CategoryRequest struct {
+	Name   string `json:"name,omitempty" jsonschema:"exact category name, e.g. dive_bar; returns that one category"`
+	Query  string `json:"q,omitempty" jsonschema:"term matched against category and display names, e.g. dive"`
+	Parent string `json:"parent,omitempty" jsonschema:"only categories directly under this one, e.g. food_and_drink"`
+	Basic  bool   `json:"basic,omitempty" jsonschema:"only basic categories, the 298 values basic_category takes"`
+	Depth  int    `json:"depth,omitempty" jsonschema:"with no q or parent: 0 lists the 13 roots, n lists everything at or above depth n"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"default 50, max 500"`
+}
+
+// CategorySearch is the filter this category stands for: passing these names to
+// poi_search matches the category itself and everything under it.
+type CategorySearch struct {
+	Categories []string `json:"categories"`
+}
+
+// Category is one node of the Overture place taxonomy.
+type Category struct {
+	Name          string   `json:"name"`
+	DisplayName   string   `json:"display_name"`
+	Path          []string `json:"path"`
+	Depth         int      `json:"depth"`
+	IsBasic       bool     `json:"is_basic"`
+	BasicCategory string   `json:"basic_category,omitempty"`
+	// Places is how many places are filed under exactly this category,
+	// PlacesBelow how many are at or under it, both across the whole release.
+	Places      int64          `json:"places"`
+	PlacesBelow int64          `json:"places_below"`
+	Children    int            `json:"children"`
+	ChildNames  []string       `json:"child_names,omitempty"`
+	Search      CategorySearch `json:"search"`
+}
+
+// CategoryResult is the answer.
+type CategoryResult struct {
+	TaxonomyVersion string     `json:"taxonomy_version"`
+	Count           int        `json:"count"`
+	Items           []Category `json:"items"`
+	// DidYouMean is set when a search term matches nothing.
+	DidYouMean []string `json:"did_you_mean,omitempty"`
 }

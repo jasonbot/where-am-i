@@ -10,6 +10,7 @@ import (
 	"github.com/jasonbot/where-am-i/internal/api"
 	"github.com/jasonbot/where-am-i/internal/geo"
 	"github.com/jasonbot/where-am-i/internal/overture"
+	"github.com/jasonbot/where-am-i/internal/taxonomy"
 	"github.com/parquet-go/parquet-go"
 )
 
@@ -188,7 +189,13 @@ func (s *Service) POI(ctx context.Context, req api.POIRequest) (api.POIResult, e
 	if len(hits) > limit {
 		hits = hits[:limit]
 	}
-	return api.POIResult{Count: len(hits), Release: rel, Items: hits, Truncated: truncated}, nil
+	res := api.POIResult{Count: len(hits), Release: rel, Items: hits, Truncated: truncated}
+	// Nothing found and the category was not a category: say which, so a typo
+	// does not read as "no places here".
+	if len(hits) == 0 {
+		res.UnknownCategories, res.DidYouMean = s.categoryHint(ctx, req.Categories)
+	}
+	return res, nil
 }
 
 // ParseArea turns a request into a search area, accepting either a point with a
@@ -283,7 +290,8 @@ func firstRep(reps [][]parquet.Value, idx int) string {
 
 // matchesCategory reports whether a place matches the requested categories.
 // A request matches the basic category, the primary category, or any level of
-// the taxonomy hierarchy, so "restaurant" finds a "casual_eatery".
+// the taxonomy hierarchy, so "restaurant" finds a "casual_eatery". A term with a
+// '*' is a wildcard, as it is in category search: "*bar" finds dive_bar.
 func matchesCategory(want []string, basic, primary string, hierarchy []string) bool {
 	if len(want) == 0 {
 		return true
@@ -293,11 +301,11 @@ func matchesCategory(want []string, basic, primary string, hierarchy []string) b
 		if w == "" {
 			continue
 		}
-		if strings.EqualFold(w, basic) || strings.EqualFold(w, primary) {
+		if taxonomy.Match(w, basic) || taxonomy.Match(w, primary) {
 			return true
 		}
 		for _, h := range hierarchy {
-			if strings.EqualFold(w, h) {
+			if taxonomy.Match(w, h) {
 				return true
 			}
 		}

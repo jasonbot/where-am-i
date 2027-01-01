@@ -12,6 +12,7 @@ import (
 	"github.com/jasonbot/where-am-i/internal/api"
 	"github.com/jasonbot/where-am-i/internal/geo"
 	"github.com/jasonbot/where-am-i/internal/overture"
+	"github.com/jasonbot/where-am-i/internal/taxonomy"
 	"github.com/parquet-go/parquet-go"
 )
 
@@ -32,6 +33,12 @@ type Service struct {
 
 	// IndexDir holds the division name index, if one has been built.
 	IndexDir string
+	// TaxDir is the cache root the place taxonomy is kept under — normally the
+	// parquet block cache directory, so prune bounds it with everything else.
+	// Empty keeps it in memory only.
+	TaxDir string
+	// TaxURL overrides the published taxonomy URL.
+	TaxURL string
 
 	archerMu sync.Mutex
 	archers  map[string]*pmtilesArchive
@@ -39,6 +46,9 @@ type Service struct {
 	idx      *NameIndex
 	idxErr   error
 	idxTried bool
+
+	taxMu sync.Mutex
+	tax   *taxonomy.Index
 }
 
 // subtype order, biggest first.

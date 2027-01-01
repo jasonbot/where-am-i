@@ -78,6 +78,53 @@ Radius or GeoJSON polygon (holes included), categories matched against
 (repeated columns, so opt-in), `-open` filters operating places, `-name` finds a
 known business.
 
+A zero-hit search whose category is not a category says so: the result gains
+`unknown_categories` and `did_you_mean` (a valid category with nothing nearby
+stays silent — that is a data fact, not a typo).
+
+### Categories
+
+Which categories exist, what they are called, and what sits under what. Read
+from Overture's published taxonomy, not from the data: one JSON file per
+taxonomy release, cached on disk in the block cache so `prune` trims it and the
+next run fetches a newer one. Nothing here touches the parquet.
+
+```sh
+$ ./whereami categories -q dive
+taxonomy 2026-10-21.0, 2 categories
+  dive_bar     Dive Bar     7969  food_and_drink > alcoholic_beverage_venue > bar > dive_bar
+  dive_store   Dive Store   1265  shopping > specialty_store > sporting_goods_store > dive_store
+
+$ ./whereami categories dive_bar       # one category: path, counts, children, the filter to use
+$ ./whereami categories -parent food_and_drink   # browse down
+$ ./whereami categories -parent food_and_drink -basic   # only basic_category values
+$ ./whereami categories -q '*bar'      # wildcard
+$ ./whereami categories -refresh -q cafe   # refetch the taxonomy first
+```
+
+`GET /v1/categories?q=&parent=&basic=&depth=&limit=` and
+`GET /v1/categories/{name}`; MCP `category_search` and `category_get`.
+`taxonomy_version` is the taxonomy's own release, which moves on a different
+schedule from the data release, so both are reported separately.
+
+| field | meaning |
+|---|---|
+| `name` | the category name — pass it to `poi -category` unchanged |
+| `path` | root first, ending with `name`; the shape of `taxonomy.hierarchy` in the data |
+| `is_basic` | one of the 298 values `basic_category` takes |
+| `basic_category` | the basic category this one rolls up to (`dive_bar` → `bar`) |
+| `places` / `places_below` | places filed under exactly this category, and at or below it, planet-wide for the release |
+| `children` / `child_names` | how many, and their names (names only on `/v1/categories/{name}`) |
+| `search.categories` | the filter this category stands for: it matches itself and everything under it |
+
+Matching: a term with no `*` must be the whole name, case- and
+separator-insensitive (`dive_bar`, `Dive Bar`, `dive-bar` are one term); `*`
+stands for any run of characters and is anchored at the start unless it begins
+with one — `dive*`, `*bar`, `d*b*r`. The same rule applies to `-category`
+filters, so `poi -category '*bar'` works. `-name` and `scan -names` remain plain
+substrings, which are wildcards at both ends already. A search that matches
+nothing returns `did_you_mean`, by shortening the term until it hits something.
+
 | query | row groups | GETs | bytes | time |
 |---|---|---|---|---|
 | 300 m radius, warm | 1 / 512 | 0 | 0 | 270 ms |

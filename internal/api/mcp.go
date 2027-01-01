@@ -46,6 +46,18 @@ type POIInput struct {
 	Detail     bool     `json:"detail,omitempty" jsonschema:"also return address, website and phone (more expensive)"`
 }
 
+type CategorySearchInput struct {
+	Query  string `json:"q,omitempty" jsonschema:"term matched against category and display names, e.g. dive"`
+	Parent string `json:"parent,omitempty" jsonschema:"only categories directly under this one, e.g. food_and_drink"`
+	Basic  bool   `json:"basic,omitempty" jsonschema:"only basic categories, the 298 values basic_category takes"`
+	Depth  int    `json:"depth,omitempty" jsonschema:"with no q or parent: 0 lists the 13 roots, n lists everything at or above depth n"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"default 50, max 500"`
+}
+
+type CategoryGetInput struct {
+	Name string `json:"name" jsonschema:"exact category name, e.g. dive_bar"`
+}
+
 type GeometryInput struct {
 	Op   string `json:"op" jsonschema:"buffer, intersect, union: difference, simplify or measure"`
 	A    string `json:"a,omitempty" jsonschema:"GeoJSON geometry, Feature or FeatureCollection"`
@@ -212,6 +224,54 @@ func MCPServer(svc Service) *mcp.Server {
 					break
 				}
 				fmt.Fprintf(&b, "%s: %d\n", c.Category, c.Count)
+			}
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: b.String()}}}, res, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "category_search",
+		Description: "List and search the Overture place categories. Any name returned is a valid 'categories' argument to poi_search, and a parent category matches everything beneath it, so 'restaurant' also finds a barbecue_restaurant.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in CategorySearchInput) (*mcp.CallToolResult, CategoryResult, error) {
+		req := CategoryRequest{Query: in.Query, Parent: in.Parent, Basic: in.Basic, Depth: in.Depth, Limit: in.Limit}
+		res, err := svc.Categories(ctx, req)
+		if err != nil {
+			return errorResult(err), CategoryResult{}, nil
+		}
+		var b strings.Builder
+		for _, c := range res.Items {
+			fmt.Fprintf(&b, "%s — %s", c.Name, c.DisplayName)
+			if c.PlacesBelow > 0 {
+				fmt.Fprintf(&b, " (%d places)", c.PlacesBelow)
+			}
+			b.WriteString("\n")
+		}
+		if b.Len() == 0 {
+			b.WriteString("no category matches")
+			if len(res.DidYouMean) > 0 {
+				b.WriteString("; did you mean " + strings.Join(res.DidYouMean, ", ") + "?")
+			}
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: b.String()}}}, res, nil
+	})
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "category_get",
+		Description: "Describe one Overture place category by name: its full path from the root, whether it is a basic_category, the basic category it rolls up to, how many places it holds, and its children.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in CategoryGetInput) (*mcp.CallToolResult, CategoryResult, error) {
+		res, err := svc.Categories(ctx, CategoryRequest{Name: in.Name})
+		if err != nil {
+			return errorResult(err), CategoryResult{}, nil
+		}
+		var b strings.Builder
+		for _, c := range res.Items {
+			fmt.Fprintf(&b, "%s (%s)\n  path: %s\n  %d places, %d at or below\n",
+				c.Name, c.DisplayName, strings.Join(c.Path, " > "), c.Places, c.PlacesBelow)
+			if c.BasicCategory != "" {
+				fmt.Fprintf(&b, "  basic category: %s\n", c.BasicCategory)
+			}
+			if len(c.ChildNames) > 0 {
+				fmt.Fprintf(&b, "  children: %s\n", strings.Join(c.ChildNames, ", "))
 			}
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: b.String()}}}, res, nil
