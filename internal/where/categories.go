@@ -38,6 +38,16 @@ func (s *Service) taxonomy(ctx context.Context) (*taxonomy.Index, error) {
 // Categories answers "which categories exist": a search term, the children of a
 // named category, or one category by exact name.
 func (s *Service) Categories(ctx context.Context, req api.CategoryRequest) (api.CategoryResult, error) {
+	if req.Refresh {
+		// Refetch the published file and drop the parsed copy, so the answer
+		// reflects the taxonomy as it is now.
+		if _, err := (taxonomy.Cache{Dir: s.TaxDir, URL: s.TaxURL}).Refresh(ctx); err != nil {
+			return api.CategoryResult{}, err
+		}
+		s.taxMu.Lock()
+		s.tax = nil
+		s.taxMu.Unlock()
+	}
 	idx, err := s.taxonomy(ctx)
 	if err != nil {
 		return api.CategoryResult{}, err

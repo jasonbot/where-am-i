@@ -36,7 +36,7 @@ func runIsochrone(args []string) error {
 	if pd == "" {
 		pd = cacheDir() + "/transport"
 	}
-	iso, err := svc.Isochrone(lon, lat, *minutes*60, where.Mode(*mode), pd, *workers)
+	iso, err := svc.ReachableArea(lon, lat, *minutes*60, where.Mode(*mode), pd, *workers)
 	if err != nil {
 		return err
 	}

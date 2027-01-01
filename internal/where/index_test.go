@@ -1,8 +1,12 @@
 package where
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/jasonbot/where-am-i/internal/overture"
 )
 
 func TestIndexRoundTripAndLookup(t *testing.T) {
@@ -146,5 +150,23 @@ func TestIndexRanksByPopulation(t *testing.T) {
 	}
 	if idx.ID(hits[1]) != "ia" {
 		t.Fatalf("second hit = %s, want the 1500-person one ahead of the 400-person county", idx.ID(hits[1]))
+	}
+}
+
+// A release the catalogue is not reading must be refused rather than indexed
+// under a name it does not belong to: the index would hold one release's
+// divisions and claim another.
+func TestBuildNameIndexRefusesAnotherRelease(t *testing.T) {
+	s := &Service{Cat: &overture.Catalog{Release: "2026-01-01.0"}}
+	path := filepath.Join(t.TempDir(), "divisions-1999-01-01.0.idx")
+	_, err := s.BuildNameIndex(path, "1999-01-01.0", []string{"en"}, nil)
+	if err == nil {
+		t.Fatal("indexing another release was allowed")
+	}
+	if !strings.Contains(err.Error(), "2026-01-01.0") {
+		t.Fatalf("error does not name the release actually read: %v", err)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Fatalf("a refused index left %s behind", path)
 	}
 }

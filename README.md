@@ -6,7 +6,9 @@ no cgo. It runs as a REST server, as a stdio MCP server, or as a command line
 tool.
 
 Operations: `whoami`, `poi`, `categories`, `reverse`, `geocode`, `analyze`
-(geometry), `stats`, `isochrone`, `route`, `scan`.
+(geometry), `stats`, `isochrone`, `route`, `scan`, plus the cache and
+benchmark verbs `warm`, `prune`, `index`, `tile`, `info`, `bench`. Every one is
+on all three surfaces: CLI, REST and MCP.
 
 ```sh
 go build -o whereami ./cmd/whereami
@@ -181,7 +183,7 @@ $ ./whereami isochrone -from 34.04779886,-117.21945157 -minutes 10 -mode walk
 
 Returns the area reachable from a point within a time budget, for walk, bike or
 drive. The shape is a convex hull of the reachable junctions, so it fills in
-concavities. No REST endpoint.
+concavities. REST `GET/POST/QUERY /v1/isochrone`, MCP `isochrone`.
 
 ### Routing
 
@@ -200,7 +202,8 @@ penalties or elevation.
 `weight(t)` that returns a multiplier. `t` describes the edge and the turn:
 `metres`, `seconds`, `class`, `name`, `from`, `to`, `prev_class`, `prev_name`,
 `turn_deg`. `t.state` holds memory for one route. Examples:
-[`examples/weights/`](examples/weights). No REST endpoint.
+[`examples/weights/`](examples/weights). REST `GET/POST/QUERY /v1/route`, MCP
+`route`.
 
 ### Scanning a country
 
@@ -214,12 +217,21 @@ $ whereami scan -bbox -125,24,-66,50 -name "denny's,dennys,la quinta" -workers 8
 
 Accepts several name patterns per pass and resumes after an interruption. Use it
 instead of `poi` when the area is bigger than a few tens of kilometres. Worked
-example: [docs/dennys-la-quinta.md](docs/dennys-la-quinta.md). No REST endpoint.
+example: [docs/dennys-la-quinta.md](docs/dennys-la-quinta.md). REST
+`GET/POST/QUERY /v1/scan`, MCP `scan_region`.
 
 ### Counting places
 
 `./whereami stats` counts places inside an area and returns a histogram by
 category, the area, and the density. REST `POST /v1/stats`, MCP `poi_stats`.
+
+### Region caches and benchmarks
+
+`warm` downloads the blocks a box needs so a later query reads no network,
+`prune` trims the block cache, `index` builds the place-name index that
+`geocode` and `-near` read, `tile` dumps the vector tiles of a box, `bench`
+times a query against a cold and a warm cache, and `info` lists the parts a
+theme and type cover. Each is on REST and MCP: the table below has the names.
 
 ## Refs and handles
 
@@ -271,14 +283,33 @@ Every division reports `name_lang`, so a caller can see which language was used.
 | `GET /v1/whoami` | `where_am_i` | `whoami` |
 | `GET /v1/reverse` | `reverse_geocode` | `reverse` |
 | `GET /v1/geocode` | `geocode` | `geocode` |
-| `GET/POST /v1/poi` | `poi_search` | `poi` |
+| `GET/POST/QUERY /v1/poi` | `poi_search` | `poi` |
 | `GET /v1/categories`, `GET /v1/categories/{name}` | `category_search`, `category_get` | `categories` |
-| `POST /v1/geometry` | `geometry_op` | `analyze` |
-| `POST /v1/stats` | `poi_stats` | `stats` |
+| `GET/POST/QUERY /v1/route` | `route` | `route` |
+| `GET/POST/QUERY /v1/isochrone` | `isochrone` | `isochrone` |
+| `POST/QUERY /v1/geometry` | `geometry_op` | `analyze` |
+| `POST/QUERY /v1/stats` | `poi_stats` | `stats` |
+| `GET/POST/QUERY /v1/scan` | `scan_region` | `scan` |
+| `GET/POST/QUERY /v1/info` | `theme_info` | `info` |
+| `GET/POST/QUERY /v1/tile` | `tile_dump` | `tile` |
+| `GET/POST/QUERY /v1/bench` | `bench` | `bench` |
+| `POST/QUERY /v1/warm` | `warm_region` | `warm` |
+| `POST/QUERY /v1/prune` | `prune_cache` | `prune` |
+| `POST/QUERY /v1/index` | `build_index` | `index` |
+| `GET /v1/health` | `health` | — |
+| `GET /v1/healthz` | — | — |
 
 REST and MCP share the types in `internal/api`, so their shapes match. MCP runs
 over stdio: stdout carries JSON-RPC only and logs go to stderr. Tool inputs are
 flat fields such as `lat` and `lon`.
+
+An endpoint that takes a request struct takes it three ways: as query parameters
+over `GET`, as a JSON body over `POST`, and as that same JSON body over
+`QUERY`, which is safe and idempotent like `GET` but carries a body, so a
+client can send a structured request and still have it cached. `QUERY` is the
+body form, not a third set of parameters: without a body it is a 400, exactly as
+`POST` is. The `GET`-only endpoints (`/v1/whoami`, `/v1/reverse`,
+`/v1/geocode`, `/v1/categories`, `/v1/healthz`) answer 405 with `Allow: GET`.
 
 ```json
 {"mcpServers": {"whereami": {"command": "whereami", "args": ["mcp"]}}}
@@ -366,4 +397,8 @@ Most commands take `-disk` to point somewhere else, and `scan` takes `-parts`.
 
 The block cache grows the most. `whereami prune -max 2048` trims it to 2 GB and
 drops blocks from other releases. `prune -dry-run` shows the result without
-deleting anything.
+deleting anything. Over MCP the tool is the other way round: `prune_cache`
+reports and deletes nothing unless `dry_run` is `false`, so an agent cannot reap
+the cache by accident. `whereami index` writes the name index for the release
+the catalogue is reading and refuses any other, so a stale
+`divisions-<release>.idx` can simply be deleted.

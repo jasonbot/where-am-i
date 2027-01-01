@@ -34,6 +34,9 @@ type Service struct {
 
 	// IndexDir holds the division name index, if one has been built.
 	IndexDir string
+	// BlockDir is the parquet block cache directory, which prune trims and
+	// health reports. Empty means no cache on disk.
+	BlockDir string
 	// TaxDir is the cache root the place taxonomy is kept under — normally the
 	// parquet block cache directory, so prune bounds it with everything else.
 	// Empty keeps it in memory only.

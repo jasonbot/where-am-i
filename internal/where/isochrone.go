@@ -65,9 +65,10 @@ func (g *Graph) Reachable(from int, maxSecs float64) ([]int, []float64) {
 	return reached, out
 }
 
-// Isochrone loads the network a time budget could reach and returns the hull of
-// the reachable junctions.
-func (s *Service) Isochrone(lon, lat, seconds float64, mode Mode, partsDir string, workers int) (Isochrone, error) {
+// ReachableArea loads the network a time budget could reach and returns the hull
+// of the reachable junctions. The api.Service method Isochrone is the thin
+// wrapper the two transports call.
+func (s *Service) ReachableArea(lon, lat, seconds float64, mode Mode, partsDir string, workers int) (Isochrone, error) {
 	if seconds <= 0 {
 		return Isochrone{}, fmt.Errorf("where: isochrone needs a positive time budget")
 	}

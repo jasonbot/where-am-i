@@ -82,6 +82,15 @@ func IndexPath(dir, release string) string {
 // a build that is interrupted resumes instead of starting over. langs are the
 // language tags to keep localized names for (nil keeps only the primary name).
 func (s *Service) BuildNameIndex(path, release string, langs []string, progress func(done, total int)) (int, error) {
+	// The catalogue this service was built with decides which release's files
+	// are read, so a release the caller names but the catalogue is not reading
+	// cannot be honoured: the index would hold the current release's divisions
+	// under another release's name.
+	if cur, err := s.Cat.Latest(); err != nil {
+		return 0, err
+	} else if release != "" && release != cur {
+		return 0, fmt.Errorf("cannot index release %s: this service reads %s", release, cur)
+	}
 	items, err := s.Cat.Items("divisions", "division")
 	if err != nil {
 		return 0, err

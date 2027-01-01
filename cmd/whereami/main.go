@@ -98,8 +98,14 @@ commands:
   index    build the division name index (one pass over the divisions theme)
   warm     pull a region's tiles and row groups so it works offline
   prune    trim the block cache: other releases, then oldest blocks over the cap
-  serve    REST server: /v1/whoami, /v1/reverse, /v1/geocode, /v1/poi, /v1/categories, /v1/geometry, /v1/stats
-  mcp      MCP over stdio: where_am_i, reverse_geocode, geocode, poi_search, category_search, category_get, geometry_op, poi_stats
+  serve    REST server on /v1: whoami, reverse, geocode, poi, categories,
+           geometry, stats, route, isochrone, scan, tile, info, warm, prune,
+           index, bench, health - each GET, POST or QUERY as it allows
+  mcp      MCP over stdio: one tool per verb above - where_am_i,
+           reverse_geocode, geocode, poi_search, category_search,
+           category_get, geometry_op, poi_stats, route, isochrone,
+           scan_region, tile_dump, theme_info, warm_region, prune_cache,
+           build_index, bench, health
   bench    time one point-radius POI query end to end (cold, then warm)
   info     list parquet parts for a theme/type and their extents
   tile     dump a theme's PMTiles tile for a point, zoom by zoom

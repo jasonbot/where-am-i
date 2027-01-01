@@ -19,7 +19,7 @@ import (
 func buildService(release string, block int64, disk string, debug bool) *where.Service {
 	f := overture.NewFetcher(overture.FetchOptions{BlockSize: block, Dir: disk})
 	af := overture.NewFetcher(overture.FetchOptions{BlockSize: 128 << 10, Dir: disk})
-	svc := &where.Service{Cat: newCatalog(release), Fetch: f, ArchiveFetch: af, IndexDir: cacheDir(), TaxDir: disk}
+	svc := &where.Service{Cat: newCatalog(release), Fetch: f, ArchiveFetch: af, IndexDir: cacheDir(), BlockDir: disk, TaxDir: disk}
 	if debug {
 		svc.Debug = func(format string, a ...any) { fmt.Fprintf(os.Stderr, "  · "+format+"\n", a...) }
 	}
