@@ -19,10 +19,22 @@ import (
 //	  return 1;
 //	}
 //
+// It may instead return an object carrying both numbers:
+//
+//	function weight(t) {
+//	  if (t.name.match(/Main Street/i) && t.at && t.at.getHours() >= 16) {
+//	    return {weight: 3, seconds: t.metres / 2};  // rush hour crawl
+//	  }
+//	  return {weight: 1};
+//	}
+//
 // t carries metres, seconds, class, name, from/to lon-lat, the previous edge's
-// class and name, and turn_deg (signed, positive right). Returning 0 makes an
-// edge free, which is almost never what anyone means; returning a large number
-// (up to 1000) discourages it.
+// class and name, turn_deg (signed, positive right), and the journey's clock:
+// t.at (a Date, null without a start time), t.at_unix (epoch seconds) and
+// t.elapsed (seconds since the start). Returning a weight of 0 makes an edge
+// free, which is almost never what anyone means; a large one (up to 1000)
+// discourages it. A positive `seconds` replaces the edge's travel time, so the
+// journey's clock advances by it.
 //
 // Two kinds of memory, because a route is a search and a journey at once:
 //
@@ -34,11 +46,12 @@ import (
 //     search node carries its own state, forked from its predecessor. Numbers
 //     only, because the router stores the winning path's state as it goes.
 type jsWeigher struct {
-	mu      sync.Mutex
-	vm      *goja.Runtime
-	fn      goja.Callable
-	journey *goja.Object
-	err     error
+	mu       sync.Mutex
+	vm       *goja.Runtime
+	fn       goja.Callable
+	journey  *goja.Object
+	dateCtor goja.Constructor // the built-in Date, for t.at
+	err      error
 }
 
 // JSProgram is a compiled weight script, ready to make one weigher per route.
@@ -80,9 +93,13 @@ func (p *JSProgram) NewWeigher() (CostFunc, error) {
 	if !ok {
 		return nil, fmt.Errorf("where: weight is not a function")
 	}
-	w := &jsWeigher{vm: vm, fn: fn, journey: journey}
+	dateCtor, ok := goja.AssertConstructor(vm.Get("Date"))
+	if !ok {
+		return nil, fmt.Errorf("where: the script removed the built-in Date")
+	}
+	w := &jsWeigher{vm: vm, fn: fn, journey: journey, dateCtor: dateCtor}
 	// One warm-up call, so a broken function fails here and not mid-route.
-	if _, _, err := w.call(Traversal{Metres: 1, Seconds: 1, Class: "residential", State: State{}}); err != nil {
+	if _, err := w.call(Traversal{Metres: 1, Seconds: 1, Class: "residential", State: State{}}); err != nil {
 		return nil, err
 	}
 	w.journey.Set("calls", 0) // do not count the warm-up
@@ -99,11 +116,11 @@ func NewJSCost(source string) (CostFunc, error) {
 }
 
 // call runs weight(t) once.
-func (w *jsWeigher) call(t Traversal) (float64, State, error) {
+func (w *jsWeigher) call(t Traversal) (Cost, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.err != nil {
-		return 0, nil, w.err
+		return Cost{}, w.err
 	}
 	stateObj := w.vm.NewObject()
 	for k, v := range t.State {
@@ -116,21 +133,33 @@ func (w *jsWeigher) call(t Traversal) (float64, State, error) {
 		"to":         []float64{t.To[0], t.To[1]},
 		"prev_class": t.PrevClass, "prev_name": t.PrevName,
 		"turn_deg": t.TurnDeg,
+		"elapsed":  t.Elapsed,
 		"state":    stateObj,
 	}
+	// t.at is a Date the script can read, or null when no start time was given.
+	// A Go time.Time would arrive as an opaque object without Date's methods, so
+	// build a real one from the epoch milliseconds.
+	at := goja.Null()
+	if !t.At.IsZero() {
+		ms := float64(t.At.UnixNano()) / 1e6
+		d, derr := w.dateCtor(nil, w.vm.ToValue(ms))
+		if derr != nil {
+			w.err = fmt.Errorf("where: weight script: %w", derr)
+			return Cost{}, w.err
+		}
+		at = d
+		arg["at_unix"] = float64(t.At.UnixNano()) / 1e9
+	}
+	arg["at"] = at
 	v, err := w.fn(goja.Undefined(), w.vm.ToValue(arg))
 	if err != nil {
 		w.err = fmt.Errorf("where: weight script: %w", err)
-		return 0, nil, w.err
+		return Cost{}, w.err
 	}
-	f, ok := v.Export().(float64)
-	if !ok {
-		if i, isInt := v.Export().(int64); isInt {
-			f = float64(i)
-		} else {
-			w.err = fmt.Errorf("where: weight returned %T, want a number", v.Export())
-			return 0, nil, w.err
-		}
+	cost, err := exportCost(v)
+	if err != nil {
+		w.err = fmt.Errorf("where: %w", err)
+		return Cost{}, w.err
 	}
 	// Export whatever the script left in t.state: that becomes the path state at
 	// the far end of this edge.
@@ -145,13 +174,58 @@ func (w *jsWeigher) call(t Traversal) (float64, State, error) {
 			next[k] = float64(i)
 		}
 	}
-	return f, next, nil
+	cost.Next = next
+	return cost, nil
 }
 
-func (w *jsWeigher) weight(t Traversal) (float64, State) {
-	v, next, err := w.call(t)
-	if err != nil {
-		return 1, t.State
+// exportCost reads weight(t)'s return value: a bare number is the multiplier,
+// an object may carry both the multiplier and a travel time.
+func exportCost(v goja.Value) (Cost, error) {
+	switch x := v.Export().(type) {
+	case float64:
+		return Cost{Weight: x}, nil
+	case int64:
+		return Cost{Weight: float64(x)}, nil
+	case int:
+		return Cost{Weight: float64(x)}, nil
+	case map[string]any:
+		c := Cost{Weight: 1}
+		if wv, ok := x["weight"]; ok {
+			f, ok := asFloat(wv)
+			if !ok {
+				return Cost{}, fmt.Errorf("weight script: weight %v is not a number", wv)
+			}
+			c.Weight = f
+		}
+		if sv, ok := x["seconds"]; ok {
+			f, ok := asFloat(sv)
+			if !ok {
+				return Cost{}, fmt.Errorf("weight script: seconds %v is not a number", sv)
+			}
+			c.Seconds = f
+		}
+		return c, nil
 	}
-	return v, next
+	return Cost{}, fmt.Errorf("weight returned %T, want a number or {weight, seconds}", v.Export())
+}
+
+// asFloat reads a number out of an exported JavaScript value.
+func asFloat(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case int64:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	}
+	return 0, false
+}
+
+func (w *jsWeigher) weight(t Traversal) Cost {
+	c, err := w.call(t)
+	if err != nil {
+		return Cost{Weight: 1, Next: t.State}
+	}
+	return c
 }

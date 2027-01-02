@@ -33,6 +33,7 @@ func runPOI(args []string) error {
 	detail := fs.Bool("detail", false, "also return address, website and phone (more bytes)")
 	debug := fs.Bool("debug", false, "print one line per phase")
 	release := fs.String("release", "", "pin an Overture release")
+	addCatalogFlags(fs)
 	block := fs.Int64("block", 1<<20, "fetch block size in bytes")
 	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
 	_ = fs.Parse(args)

@@ -30,6 +30,7 @@ func runAnalyze(args []string) error {
 	lon := fs.Float64("lon", 0, "shortcut longitude")
 	buffer := fs.Float64("buffer", 0, "shortcut: buffer this many meters around -lat/-lon")
 	release := fs.String("release", "", "pin an Overture release")
+	addCatalogFlags(fs)
 	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
 	_ = fs.Parse(args)
 
@@ -129,6 +130,7 @@ func runStats(args []string) error {
 	budget := fs.Int64("budget", 32, "megabytes this query may fetch")
 	asJSON := fs.Bool("json", false, "print the api.StatsResult as JSON")
 	release := fs.String("release", "", "pin an Overture release")
+	addCatalogFlags(fs)
 	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
 	_ = fs.Parse(args)
 

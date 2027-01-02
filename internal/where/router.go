@@ -28,8 +28,13 @@ type RouterOptions struct {
 	MaxLoads int
 	// Radius of the box loaded around a point, in degrees.
 	LoadRadius float64
-	// Cost, when set, multiplies each edge's travel time.
+	// Cost, when set, prices each edge: a multiplier on its travel time, and
+	// optionally a travel time of its own.
 	Cost CostFunc
+	// Start is the time the journey sets out. When set, the clock advances along
+	// the route by each edge's travel time, every cost function call sees the
+	// time it would reach that edge, and the result carries per-leg times.
+	Start time.Time
 }
 
 // RouterStats reports what a route cost.
@@ -364,7 +369,7 @@ func (r *Router) Route(fromLon, fromLat, toLon, toLat float64) (Route, error) {
 		var frontier []int
 		for i, a := range fromNodes {
 			for j, b := range toNodes {
-				rt, fr := r.g.FindRouteCosted(a, b, r.opt.Mode, r.names, r.opt.Cost)
+				rt, fr := r.g.FindRouteCostedAt(a, b, r.opt.Mode, r.names, r.opt.Cost, r.opt.Start)
 				if rt.Meters > 0 {
 					rt.SnapFrom, rt.SnapTo = fromDists[i], toDists[j]
 					if best.Meters == 0 || rt.Meters+fromDists[i]+toDists[j] < best.Meters+best.SnapFrom+best.SnapTo {

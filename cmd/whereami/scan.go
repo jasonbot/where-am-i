@@ -23,6 +23,7 @@ func runScan(args []string) error {
 	out := fs.String("out", "", "write matches to this JSON file (default stdout)")
 	debug := fs.Bool("debug", false, "print a line per row group")
 	release := fs.String("release", "", "pin an Overture release")
+	addCatalogFlags(fs)
 	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
 	_ = fs.Parse(args)
 

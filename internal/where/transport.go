@@ -521,6 +521,10 @@ func (g *Graph) Nearest(lon, lat float64) (int, float64) {
 
 // compID and compSize are the connected components, computed on demand and
 // thrown away when the graph grows.
+// snapTieM is how much further a node may be and still count as "the same
+// place" as the closest one when two components are compared: half a block.
+const snapTieM = 60.0
+
 type components struct {
 	id   []int
 	size []int
@@ -562,8 +566,13 @@ func (g *Graph) EnsureComponents() *components {
 
 // NearestUsable returns the closest nodes that sit in a real component, best
 // first: the nearest node to a bar can be a two-node driveway stub, and routing
-// from there is impossible however far the search widens. Components smaller
-// than minSize are skipped, and the largest component within reach is preferred.
+// from there is impossible however far the search widens, so components smaller
+// than minSize are skipped.
+//
+// Among what is left, distance leads: a street five metres away beats a junction
+// five hundred metres away that happens to belong to a bigger component, which
+// is what ranking by size alone would pick. Size only breaks the tie between
+// nodes that are all at the same place, within snapTieM of the closest.
 func (g *Graph) NearestUsable(lon, lat float64, n int, minSize int) ([]int, []float64) {
 	c := g.EnsureComponents()
 	type cand struct {
@@ -586,8 +595,24 @@ func (g *Graph) NearestUsable(lon, lat float64, n int, minSize int) ([]int, []fl
 	if len(cands) == 0 {
 		return g.NearestN(lon, lat, n)
 	}
+	closest := cands[0].dist
+	for _, cd := range cands {
+		if cd.dist < closest {
+			closest = cd.dist
+		}
+	}
+	// "At the same place" stretches with distance: half a block when the end is
+	// already close, proportionally further when the nearest road is far.
+	tie := closest + snapTieM
+	if half := closest * 1.5; half > tie {
+		tie = half
+	}
 	sort.SliceStable(cands, func(a, b int) bool {
-		if cands[a].size != cands[b].size {
+		an, bn := cands[a].dist <= tie, cands[b].dist <= tie
+		if an != bn {
+			return an
+		}
+		if an && cands[a].size != cands[b].size {
 			return cands[a].size > cands[b].size
 		}
 		return cands[a].dist < cands[b].dist
@@ -648,7 +673,7 @@ func (g *Graph) NearestN(lon, lat float64, n int) ([]int, []float64) {
 // Route is the result of a shortest-path search.
 type Route struct {
 	Meters  float64 `json:"meters"`
-	Seconds float64 `json:"seconds"` // real travel time
+	Seconds float64 `json:"seconds"` // travel time, after any cost function overrides
 	// CostedSeconds is the objective the search minimised, which differs from
 	// Seconds when a weight function is in play.
 	CostedSeconds float64    `json:"costed_seconds,omitempty"`
@@ -657,6 +682,11 @@ type Route struct {
 	SnapFrom      float64    `json:"snap_from_m"`
 	SnapTo        float64    `json:"snap_to_m"`
 	Mode          Mode       `json:"mode"`
+	// Start and Arrive are the journey's clock: the time it set out from the
+	// start node and the time it reached the destination. They are set only when
+	// the caller gave a start time.
+	Start  *time.Time `json:"start,omitempty"`
+	Arrive *time.Time `json:"arrive,omitempty"`
 }
 
 // RouteLeg is one named stretch of the route.
@@ -664,6 +694,9 @@ type RouteLeg struct {
 	Name    string  `json:"name,omitempty"`
 	Meters  float64 `json:"meters"`
 	Seconds float64 `json:"seconds"`
+	// Start and Arrive bound the leg on the journey's clock, when there is one.
+	Start  *time.Time `json:"start,omitempty"`
+	Arrive *time.Time `json:"arrive,omitempty"`
 }
 
 // FindRoute is A* over the graph with a straight-line heuristic at the mode's
@@ -676,8 +709,21 @@ func (g *Graph) FindRoute(from, to int, mode Mode, names SegNames) Route {
 
 // FindRouteCosted is FindRoute with a pluggable traversal cost.
 func (g *Graph) FindRouteCosted(from, to int, mode Mode, names SegNames, cost CostFunc) (Route, []int) {
+	return g.FindRouteCostedAt(from, to, mode, names, cost, time.Time{})
+}
+
+// FindRouteCostedAt is FindRouteCosted starting the journey at a given wall
+// clock time. The clock advances along the path by each edge's travel time — the
+// cost function's own figure when it gives one — and every cost function call
+// sees the time the journey would reach that edge, so a rule can price the
+// evening rush differently from the morning.
+//
+// The clock is a property of the path, so it is tracked per node like any other
+// state. The heuristic still assumes free-flow times, so a rule that makes a
+// segment *quicker* than its default can only make the search less exact.
+func (g *Graph) FindRouteCostedAt(from, to int, mode Mode, names SegNames, cost CostFunc, start time.Time) (Route, []int) {
 	cache := newCostCache(cost)
-	return g.findRoute(from, to, mode, names, cache)
+	return g.findRoute(from, to, mode, names, cache, start)
 }
 
 // FindRouteWithFrontier is FindRoute, and also reports the settled nodes that
@@ -686,10 +732,10 @@ func (g *Graph) FindRouteCosted(from, to int, mode Mode, names SegNames, cost Co
 // one node is not enough, because a single frontier can sit behind a river with
 // no bridge for kilometres.
 func (g *Graph) FindRouteWithFrontier(from, to int, mode Mode, names SegNames) (Route, []int) {
-	return g.findRoute(from, to, mode, names, nil)
+	return g.findRoute(from, to, mode, names, nil, time.Time{})
 }
 
-func (g *Graph) findRoute(from, to int, mode Mode, names SegNames, cache *costCache) (Route, []int) {
+func (g *Graph) findRoute(from, to int, mode Mode, names SegNames, cache *costCache, start time.Time) (Route, []int) {
 	if from < 0 || to < 0 || from == to {
 		return Route{}, nil
 	}
@@ -711,6 +757,11 @@ func (g *Graph) findRoute(from, to int, mode Mode, names SegNames, cache *costCa
 	states := make([]State, n)
 	stateVer := make([]uint32, n)
 	gScore := make([]float64, n)
+	// clock is the seconds from the start at which the best path reaches a node,
+	// and usedSecs the travel time of the edge into it, after any cost function
+	// override; together they give every leg its start and arrival time.
+	clock := make([]float64, n)
+	usedSecs := make([]float64, n)
 	prev := make([]int, n)
 	prevEdge := make([]int, n)
 	done := make([]bool, n)
@@ -747,6 +798,7 @@ func (g *Graph) findRoute(from, to int, mode Mode, names SegNames, cache *costCa
 				continue
 			}
 			edgeSecs := e.secs
+			edgeCost := e.secs
 			var nextState State
 			if cache != nil {
 				prevSeg := -1
@@ -767,16 +819,28 @@ func (g *Graph) findRoute(from, to int, mode Mode, names SegNames, cache *costCa
 					t.PrevClass = g.classOf(prevSeg)
 					t.PrevName = nameOf(names, prevSeg)
 				}
-				w, next := cache.weight(cur.node, stateVer[cur.node], e, t)
-				edgeSecs = e.secs * w
-				nextState = next
+				if !start.IsZero() {
+					t.Elapsed = clock[cur.node]
+					t.At = clockAt(start, clock[cur.node])
+				}
+				got := cache.weight(cur.node, stateVer[cur.node], e, t)
+				// A cost function may replace the edge's travel time, not just
+				// weight it: that is what moves the journey's clock.
+				edgeSecs = e.secs
+				if got.secs > 0 {
+					edgeSecs = got.secs
+				}
+				edgeCost = edgeSecs * got.weight
+				nextState = got.next
 			}
-			tent := gScore[cur.node] + edgeSecs
+			tent := gScore[cur.node] + edgeCost
 			if tent < gScore[e.to] {
 				gScore[e.to] = tent
 				prev[e.to] = cur.node
 				prevEdge[e.to] = e.seg
 				arriveBearing[e.to] = e.arriveBearing
+				clock[e.to] = clock[cur.node] + edgeSecs
+				usedSecs[e.to] = edgeSecs
 				if cache != nil {
 					states[e.to] = nextState
 					stateVer[e.to]++
@@ -806,20 +870,44 @@ func (g *Graph) findRoute(from, to int, mode Mode, names SegNames, cache *costCa
 	}
 
 	rt := Route{Nodes: len(path), Mode: mode}
+	elapsed := 0.0
 	for i := 1; i < len(path); i++ {
 		a, b := path[i-1], path[i]
 		for _, e := range g.adj[a] {
-			if e.to == b {
-				rt.Meters += e.metres
-				rt.Seconds += e.secs
-				rt.Legs = append(rt.Legs, RouteLeg{Name: names[e.seg], Meters: e.metres, Seconds: e.secs})
-				break
+			if e.to != b {
+				continue
 			}
+			secs := usedSecs[b]
+			if secs == 0 {
+				secs = e.secs
+			}
+			leg := RouteLeg{Name: names[e.seg], Meters: e.metres, Seconds: secs}
+			if !start.IsZero() {
+				from := clockAt(start, elapsed)
+				to := clockAt(start, elapsed+secs)
+				leg.Start, leg.Arrive = &from, &to
+			}
+			elapsed += secs
+			rt.Meters += e.metres
+			rt.Seconds += secs
+			rt.Legs = append(rt.Legs, leg)
+			break
 		}
+	}
+	if !start.IsZero() {
+		s0 := start
+		end := clockAt(start, elapsed)
+		rt.Start, rt.Arrive = &s0, &end
 	}
 	rt.CostedSeconds = gScore[to]
 	rt.Legs = mergeLegs(rt.Legs)
 	return rt, nil
+}
+
+// clockAt is start plus secs, to the millisecond: float seconds carry more noise
+// than a journey clock needs.
+func clockAt(start time.Time, secs float64) time.Time {
+	return start.Add(time.Duration(math.Round(secs*1000)) * time.Millisecond)
 }
 
 // classOf returns the road class of an edge index.
@@ -854,6 +942,9 @@ func mergeLegs(legs []RouteLeg) []RouteLeg {
 		if n := len(out); n > 0 && out[n-1].Name == l.Name {
 			out[n-1].Meters += l.Meters
 			out[n-1].Seconds += l.Seconds
+			if l.Arrive != nil {
+				out[n-1].Arrive = l.Arrive
+			}
 			continue
 		}
 		out = append(out, l)

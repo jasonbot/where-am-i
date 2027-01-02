@@ -23,6 +23,7 @@ func runWarm(args []string) error {
 	addresses := fs.Bool("addresses", true, "warm address row groups (reverse geocode)")
 	maxRG := fs.Int("max-rg", 0, "row groups per file (0 = every one intersecting the region)")
 	release := fs.String("release", "", "pin an Overture release")
+	addCatalogFlags(fs)
 	block := fs.Int64("block", 1<<20, "parquet fetch block size in bytes")
 	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
 	debug := fs.Bool("debug", false, "print one line per phase")

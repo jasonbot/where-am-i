@@ -20,6 +20,7 @@ func runIsochrone(args []string) error {
 	out := fs.String("out", "", "write the GeoJSON polygon here instead of stdout")
 	asJSON := fs.Bool("json", false, "print the whole result as JSON")
 	release := fs.String("release", "", "pin an Overture release")
+	addCatalogFlags(fs)
 	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
 	_ = fs.Parse(args)
 

@@ -25,28 +25,21 @@ func runTile(args []string) error {
 	scan := fs.Int("scan", 0, "dump every tile id at this zoom, with its first feature names")
 	atPoint := fs.String("at", "", "lat,lon to test containment on the dumped tile")
 	release := fs.String("release", "", "pin an Overture release")
+	addCatalogFlags(fs)
 	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
 	_ = fs.Parse(args)
 
 	f := overture.NewFetcher(overture.FetchOptions{BlockSize: 64 << 10, Dir: *disk})
 	cat := newCatalog(*release)
-	url, err := cat.ThemeArchive(*theme)
+	a, size, arc, err := where.OpenArchive(cat, f, *theme)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s\n", url)
-	at, size, err := f.Reader(url)
-	if err != nil {
-		return err
-	}
-	a, err := pmtiles.Open(at, size)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("size %.1f GB  zoom %d..%d  tile type %d  compression %d  bounds %s\n",
+	fmt.Printf("%s\n", arc.URL)
+	fmt.Printf("release %s  size %.1f GB  zoom %d..%d  tile type %d  compression %d  bounds %s\n",
+		arc.Release,
 		float64(size)/1e9, a.H.MinZoom, a.H.MaxZoom, a.H.TileType, a.H.TileCompression,
 		fmtRectTile(a.H.MinLon, a.H.MinLat, a.H.MaxLon, a.H.MaxLat))
-
 	if *scan > 0 {
 		z := uint32(*scan)
 		n := uint32(1) << z

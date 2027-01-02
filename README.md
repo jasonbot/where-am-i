@@ -7,8 +7,9 @@ tool.
 
 Operations: `whoami`, `poi`, `categories`, `reverse`, `geocode`, `analyze`
 (geometry), `stats`, `isochrone`, `route`, `scan`, plus the cache and
-benchmark verbs `warm`, `prune`, `index`, `tile`, `info`, `bench`. Every one is
-on all three surfaces: CLI, REST and MCP.
+benchmark verbs `warm`, `prune`, `index`, `tile`, `info`, `bench`, and the
+transit verbs `transit agencies|feed|stops|departures`. Every one is on all
+three surfaces: CLI, REST and MCP.
 
 ```sh
 go build -o whereami ./cmd/whereami
@@ -18,6 +19,10 @@ go build -o whereami ./cmd/whereami
 ./whereami poi     -lat 37.738478 -lon -122.144079 -radius 300 -name koolfi
 ./whereami reverse -lat 37.738478 -lon -122.144079 -radius 120
 ./whereami geocode -q Kuthuparamba
+
+./whereami transit agencies -lat 34.05 -lon -118.25   # who runs transit here
+./whereami transit stops    -agency mdb-29 -q "Union Station"
+./whereami transit departures -agency mdb-29 -stop 3300
 
 ./whereami serve -addr :8787     # REST
 ./whereami mcp                   # MCP over stdio
@@ -205,6 +210,28 @@ penalties or elevation.
 [`examples/weights/`](examples/weights). REST `GET/POST/QUERY /v1/route`, MCP
 `route`.
 
+`weight` may return an object instead, `{weight, seconds}`, where `seconds`
+replaces the edge's travel time: `{weight: 3, seconds: 90}` means the segment
+takes ninety seconds and the search finds it three times as costly.
+
+`-start "2026-07-04T17:30:00-07:00"` (or `now`) gives the journey a clock. It
+then advances along the route by each edge's travel time — the script's when it
+gave one — so every leg carries its own start and arrival time, and `t.at` (a
+JavaScript `Date`, null without a start), `t.at_unix` and `t.elapsed` let a rule
+price rush hour differently from the morning:
+
+```sh
+$ ./whereami route -from 34.04779886,-117.21945157 -to 34.05824824836519,-117.18221957293684 -mode drive -start now -weight rush.js
+drive route: 5200 m, 11.2 min, 41 nodes (snapped 72 m / 54 m)
+  departs 2026-07-04 17:30:12 PDT, arrives 2026-07-04 17:41:24 PDT
+    1644 m  6.1 min  arrive 17:36:18  Barton Road
+```
+
+The clock does not change the route back (A* still minimises costed time); a
+start time with no weight script just labels the legs. See
+[`examples/weights/rush-hour.js`](examples/weights/rush-hour.js). REST field
+`start` (RFC 3339) on `/v1/route`, MCP `start`.
+
 ### Scanning a country
 
 `poi` searches a bounded area. `scan` reads a whole region once and keeps the
@@ -224,6 +251,136 @@ example: [docs/dennys-la-quinta.md](docs/dennys-la-quinta.md). REST
 
 `./whereami stats` counts places inside an area and returns a histogram by
 category, the area, and the density. REST `POST /v1/stats`, MCP `poi_stats`.
+
+### Transit
+
+Overture says where a place is. The transit verbs say what leaves it. They read
+a second data source: the [Mobility Database](https://mobilitydatabase.org)
+catalog of GTFS feeds, and the GTFS feeds themselves.
+
+```sh
+$ ./whereami transit agencies -lat 34.05 -lon -118.25
+5 of 2650 catalog feeds match  (catalog ~/.cache/whereami/transit/mobility-database-catalogs)
+  mdb-96     Metrolink
+             box -119.2050,33.1926..-117.2057,34.6966
+             not cached: `whereami transit feed -agency mdb-96` fetches it
+  mdb-29     Los Angeles County Metropolitan Transportation Authority (LA Metro) Bus  Los Angeles, California
+             box -118.8609,33.7069..-117.9135,34.3262
+             indexed  11900 stops  113 routes  33069 trips  service 2026-10-14..2028-04-01  America/Los_Angeles
+  mdb-30     Los Angeles County Metropolitan Transportation Authority (LA Metro) Rail  Los Angeles, California
+...
+
+$ ./whereami transit stops -agency mdb-29 -q 'Union Station' -limit 2
+2 stops in Los Angeles County Metropolitan Transportation Authority (LA Metro) Bus (mdb-29)
+  3300             Union Station Patsaouras Bus Plaza     [3300]
+        Metro J…   Metro J Line (Silver) 910/950        bus
+        487/489    487/489 - Metro Express Line         bus
+  3301             Union Station Patsaouras Bus Plaza     [3301]
+...
+
+$ ./whereami transit departures -agency mdb-29 -stop 3300 -minutes 60
+Union Station Patsaouras Bus Plaza (3300) at Fri 2027-01-01 20:13, 20:13-21:13: 6 departures
+  20:26  Metro J… Metro J Line (Silver) 910… bus        12 min
+  20:41  487/489  Metro Express Line         bus        27 min
+```
+
+`agencies` takes a point (`-lat`/`-lon`), a box (`-bbox`), or a name (`-q`), and
+keeps the feeds whose declared coverage contains or overlaps the place, best fit
+first. Each answer says whether the feed is cached and indexed, and the dates its
+calendar covers.
+
+`stops` takes a point and radius, a box, or a name, and lists each stop with its
+id, its code, its distance, and the lines serving it. A line shows
+`(pick up only)` or `(drop off only)` when every call of that route at that stop
+is one-way.
+
+`departures` takes a stop id and a moment (`-at`, RFC 3339, default now) and
+lists the scheduled calls from then on, soonest first, with the minutes away.
+`-mode arrivals` lists what sets down there instead, and `-mode all` both. Every
+event carries `pickup` and `dropoff`, because a stop is often one or the other:
+a drop-off-only call is not a departure and must not be offered as one. Times
+past 24:00 belong to the previous service date, as GTFS means them to.
+
+`route` plans a journey on the published schedule: it searches forward from a
+departure moment over the feeds that cover both ends, then measures the walking
+legs at the two ends.
+
+```sh
+$ ./whereami transit route -from 34.0522,-118.2437 -to 34.0195,-118.4912 \
+    -start 2027-01-05T08:00:00-08:00
+Los Angeles County Metropolitan Transportation Authority (LA Metro) Rail: Tue 2027-01-05 08:00 -> 09:06
+  66 min, 1 ride, 0 transfers, 852 m on foot
+  08:00  walk origin                       -> Historic Broadway Station      5 min    242 m
+  08:05  Metro E Line Historic Broadway Station (… -> Downtown Santa Monica Stati…  50 min 20 stops tram
+  08:55  walk Downtown Santa Monica Stati… -> 5th / Colorado                 1 min     75 m
+  08:56  walk 5th / Colorado               -> destination                   10 min    536 m
+```
+
+The lines name the operators actually ridden, then each leg: departures, boardings
+and alightings with stop ids, the minutes aboard, the stops passed, and the mode.
+Walk legs carry a distance; ride legs carry the route and its headsign.
+
+| flag | what it does |
+|---|---|
+| `-from`, `-to` | `lat,lon` at each end; required |
+| `-start` | departure time, RFC 3339; default now |
+| `-agency` | comma-separated feed ids, e.g. `mdb-29,mdb-30`; default: every feed whose coverage contains both ends, cached first, three at most |
+| `-access-m` | how far the rider walks to reach the service at each end, default 1600 |
+| `-max-transfers` | vehicle changes allowed, default 2; `0` is a single vehicle |
+| `-walk-kmh` | walking pace the search assumes, default 3.2 |
+| `-window-minutes` | how far ahead to search, default 240 |
+| `-no-walk-graph` | keep the walking legs crow-flies instead of measuring them on streets |
+
+A journey is a walk to a stop, a sequence of vehicles, a walk at the other end,
+and any changes between them. The search is depart-after, so later vehicles are
+found by moving `-start`; there is no arrival-time search.
+
+The walking legs at the two ends are measured on the street network when the
+graph is at hand, and fall back to crow-flies when it is not — the transit-only
+verbs at a cold cache, an area with no road data, or a graph answer that
+disagrees with the straight line in either direction, which means the ends
+snapped somewhere else. Distances on a leg and `walk_legs` in the JSON say
+which it is. Changes between vehicles keep the index's stop-to-stop footpath
+length: those are short and already measured.
+
+With no `-agency` the candidate feeds must cover both ends, so a journey that
+ends beyond a bus network's box needs `-access-m` and the right feed named, or
+another destination. When nothing beats walking and the walk is 4 km or less,
+the answer is the walk itself, with a note saying so. A longer walk is no
+itinerary at all: `route` then answers `found: false` with no legs, and the CLI
+prints `no route: …` and exits non-zero, because a four-hour hike is not a
+commute.
+
+`feed` downloads one authority's feed and builds its index deliberately, which
+`stops`, `departures` and `route` otherwise do on first use.
+
+The first transit call downloads the source archive of
+[MobilityData/mobility-database-catalogs](https://github.com/MobilityData/mobility-database-catalogs)
+into `$WHEREAMI_CACHE/transit` (~0.5 MB gzipped, 2650 JSON manifests, one per
+feed) and reads the manifests in `catalogs/sources/gtfs/schedule`. It is a
+plain HTTPS download, not a `git clone`, so no git binary is needed — Windows
+has none — and nothing in the repository but those manifests is unpacked.
+
+GitHub is a busy shared service, so the fetch is deliberately gentle: one
+archive request per process at a time, at least 2 s between requests, and up to
+four attempts with jittered exponential backoff, honouring `Retry-After`. A
+catalog on disk is revalidated after 30 days or on `-refresh` with a conditional
+GET, so an unchanged one costs a 304 and no body. A refresh that fails never
+costs an answer: the copy on disk keeps serving, and the failure is reported only
+when the refresh was asked for outright. Set `WHEREAMI_CATALOG_TARBALL` to
+point at a mirror if codeload is unreachable. One authority's feed is then
+downloaded and indexed into `transit/feeds/mdb-<id>/`: a publisher URL first
+because the catalog's snapshot trails it by weeks, and the snapshot as a
+fallback for publisher URLs that have rotted. A feed is re-downloaded when it is
+a month old, and the index is rebuilt only when the zip changes, so the second
+query on an authority is a seek, not a scan.
+
+AC Transit publishes its live feed only with an API key. Put one in
+`WHEREAMI_GTFS_TOKEN` (the manifest's `api_key_parameter_name` is `token`) and
+`transit feed -agency mdb-2455` will use it; without one the deprecated
+`mdb-1244` snapshot is all there is, and its calendar ran out in 2024. Realtime
+feeds are listed per agency but not read yet: these answers are the published
+schedule.
 
 ### Region caches and benchmarks
 
@@ -296,6 +453,11 @@ Every division reports `name_lang`, so a caller can see which language was used.
 | `POST/QUERY /v1/warm` | `warm_region` | `warm` |
 | `POST/QUERY /v1/prune` | `prune_cache` | `prune` |
 | `POST/QUERY /v1/index` | `build_index` | `index` |
+| `GET/POST/QUERY /v1/transit/agencies` | `transit_agencies` | `transit agencies` |
+| `GET/POST/QUERY /v1/transit/feed` | `transit_feed` | `transit feed` |
+| `GET/POST/QUERY /v1/transit/stops` | `transit_stops` | `transit stops` |
+| `GET/POST/QUERY /v1/transit/departures` | `transit_departures` | `transit departures` |
+| `GET/POST/QUERY /v1/transit/route` | `transit_route` | `transit route` |
 | `GET /v1/health` | `health` | — |
 | `GET /v1/healthz` | — | — |
 
@@ -336,6 +498,12 @@ Errors are returned as `isError` results, not protocol errors.
   small town that shares a name with a big city.
 - Overture data is CDLA-Permissive-2.0 and comes from OpenStreetMap, so routes
   agree with OSM-based routers.
+- Transit is the published schedule, not vehicle positions: no delays, no
+  cancellations, no realtime. Coverage is whatever feeds the catalog lists, and
+  an authority's declared box is a rectangle around its service area, so a point
+  just outside a city may match it anyway.
+- Routing has no transit legs yet. `transit_departures` gives the times;
+  putting them on the `route` search is not done.
 
 ## Layout
 
@@ -349,7 +517,9 @@ internal/mvt          Mapbox vector tiles
 internal/geo          rect, distance, WKB, point in polygon
 internal/geom         geometry engine: buffer, overlay, area, geodesic
 internal/where        the operations: whoami · poi · reverse · geocode · index ·
-                      scan · transport · router · cost · shapes
+                      scan · transport · router · cost · shapes · transit
+internal/transit      the Mobility Database catalog, GTFS parsing, the stop and
+                      stop_times index, schedule queries
 internal/taxonomy     the place category tree, and its cache
 internal/codes        airport codes to points, and its cache
 internal/api          shared types, REST handlers, MCP tools
@@ -378,6 +548,35 @@ The data keeps its own terms ([THIRD_PARTY.md](THIRD_PARTY.md)): Overture places
 under CDLA-Permissive-2.0 with per-source attribution, the place taxonomy under
 CC BY 4.0, the airport codes public domain.
 
+## Which catalog it reads
+
+`-catalog` (or `$WHEREAMI_CATALOG`) sets the STAC catalog's base URL, for every
+command that reads Overture: the pin, `serve`, `mcp`, `poi`, `warm`, `tile` and
+the rest. It takes a comma-separated list of bases, tried in order, and defaults
+to `https://stac.overturemaps.org` and then
+`https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/stac`, because
+the first host answers 410 to every release-scoped document while the second
+serves the same catalog. A base that does not answer is skipped, the hrefs in
+the document that did answer are rewritten onto it, and the substitution is
+noted on stderr once per run. `-catalog https://stac.overturemaps.org` on its
+own means that host and nothing else.
+
+`-tiles` (or `$WHEREAMI_TILES`) is where the PMTiles archives are read from, and
+defaults to the extras bucket,
+`https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com`. Theme
+documents name `https://tiles.overturemaps.org`, which answers 410; an archive
+href there is read from `<tiles base>/tiles/<release>/<theme>.pmtiles`, and when
+the href a document names cannot be read at all, that derived path is tried
+before the archive is reported missing.
+
+`-release` still pins one release, and a pin is honoured as given: it does not
+move. Without a pin the newest release is used, and if that release's own
+document is gone (HTTP 410) the older releases the catalog lists are tried
+newest first, because Overture has advertised a latest release whose documents
+were withdrawn while the ones behind it still served data. A catalog document
+that answered once is kept, and served from disk if the host later answers 410
+or 404 for it, so a warm cache keeps working when the host does not.
+
 ## Where the cache lives
 
 `$WHEREAMI_CACHE`, or the platform cache directory: `~/.cache/whereami` on Linux,
@@ -387,12 +586,14 @@ Most commands take `-disk` to point somewhere else, and `scan` takes `-parts`.
 | path | what | safe to delete |
 |---|---|---|
 | `blocks/` | downloaded blocks, keyed by URL and block size | yes, and refetched |
-| `catalog/` | release and part lists | yes, and refetched |
+| `catalog/` | release, theme and part documents | yes, and refetched |
 | `blocks/codes/` | airport code table | yes, and refetched |
 | `index/divisions-<release>.idx` | the place-name index, ~490 MB | yes, `whereami index` rebuilds it |
 | `shapes/` | `geo_…` refs, capped at 2000 files | yes, refs then expire |
 | `blocks/taxonomy/` | the category tree | yes, and refetched |
 | `transport/{segment,connector}/` | routing parts | yes, and refetched |
+| `transit/mobility-database-catalogs/` | the feed catalog, unpacked from its source archive | yes, and revalidated |
+| `transit/feeds/mdb-<id>/` | one GTFS feed, its zip and its stop and schedule index | yes, and refetched |
 | `scan/places/` | scan parts | yes, and rescanned |
 
 The block cache grows the most. `whereami prune -max 2048` trims it to 2 GB and

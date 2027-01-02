@@ -12,6 +12,7 @@ func runPrune(args []string) error {
 	disk := fs.String("disk", cacheDir()+"/blocks", "block cache directory")
 	maxMB := fs.Int64("max", 2048, "keep the cache under this many megabytes (0 = no cap)")
 	release := fs.String("release", "", "keep only this release's blocks (default: the current release)")
+	addCatalogFlags(fs)
 	allReleases := fs.Bool("all-releases", false, "keep blocks from every release")
 	dry := fs.Bool("dry-run", false, "report what would be removed, remove nothing")
 	_ = fs.Parse(args)

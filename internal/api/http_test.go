@@ -12,16 +12,21 @@ import (
 )
 
 type fakeService struct {
-	lastWhoAmI WhoAmIRequest
-	lastStats  StatsRequest
-	lastScan   ScanRequest
-	lastTile   TileRequest
-	lastWarm   WarmRequest
-	lastPrune  PruneRequest
-	lastIndex  IndexRequest
-	lastBench  BenchRequest
-	lastInfo   ThemeInfoRequest
-	lastPOI    POIRequest
+	lastWhoAmI       WhoAmIRequest
+	lastStats        StatsRequest
+	lastScan         ScanRequest
+	lastTile         TileRequest
+	lastWarm         WarmRequest
+	lastPrune        PruneRequest
+	lastIndex        IndexRequest
+	lastBench        BenchRequest
+	lastInfo         ThemeInfoRequest
+	lastPOI          POIRequest
+	lastAgencies     TransitAgenciesRequest
+	lastTransitStops TransitStopsRequest
+	lastDepartures   TransitDeparturesRequest
+	lastRoute        TransitRouteRequest
+	lastFeed         TransitFeedRequest
 }
 
 func (f *fakeService) WhoAmI(ctx context.Context, req WhoAmIRequest) (WhoAmIResult, error) {
@@ -103,6 +108,50 @@ func (f *fakeService) Bench(ctx context.Context, req BenchRequest) (BenchResult,
 }
 func (f *fakeService) Health(ctx context.Context, req HealthRequest) (HealthResult, error) {
 	return HealthResult{Status: "ok", Version: "test", Release: "test", BlockDir: "/tmp/blocks"}, nil
+}
+
+func (f *fakeService) TransitAgencies(ctx context.Context, req TransitAgenciesRequest) (TransitAgenciesResult, error) {
+	f.lastAgencies = req
+	if req.Query == "nope" {
+		return TransitAgenciesResult{}, fmt.Errorf("%w: no transit agency matches", ErrNotFound)
+	}
+	return TransitAgenciesResult{
+		CatalogDir: "/tmp/transit/mobility-database-catalogs", CatalogSources: 2650,
+		Agencies: []TransitAgency{{ID: "mdb-29", Label: "LA Metro Bus", MDBID: 29,
+			BBox: []float64{-118.9, 33.7, -117.9, 34.3}, Indexed: true, Stops: 11884, Routes: 114, Trips: 33642}},
+	}, nil
+}
+func (f *fakeService) TransitFeed(ctx context.Context, req TransitFeedRequest) (TransitFeedResult, error) {
+	f.lastFeed = req
+	return TransitFeedResult{Agency: TransitAgency{ID: "mdb-29", Label: "LA Metro Bus"}, Downloaded: true, Built: true, ElapsedMS: 1200}, nil
+}
+func (f *fakeService) TransitStops(ctx context.Context, req TransitStopsRequest) (TransitStopsResult, error) {
+	f.lastTransitStops = req
+	return TransitStopsResult{
+		Agency: TransitAgency{ID: "mdb-29", Label: "LA Metro Bus"}, Count: 1,
+		Stops: []TransitStop{{ID: "801", Name: "Union Station", Point: Point{Lon: -118.236, Lat: 34.056},
+			Lines: []TransitLine{{RouteID: "R1", ShortName: "10", Label: "10 - Downtown", Pickup: true, Dropoff: true}}}},
+	}, nil
+}
+func (f *fakeService) TransitDepartures(ctx context.Context, req TransitDeparturesRequest) (TransitDeparturesResult, error) {
+	f.lastDepartures = req
+	return TransitDeparturesResult{
+		Agency: TransitAgency{ID: "mdb-29", Label: "LA Metro Bus"},
+		Stop:   TransitStop{ID: "801", Name: "Union Station"},
+		Mode:   "departures", Count: 1,
+		Events: []TransitEvent{{StopID: "801", RouteShortName: "10", Headsign: "Downtown",
+			RouteTypeName: "bus", MinutesAway: 4, Pickup: true, Dropoff: false}},
+	}, nil
+}
+
+func (f *fakeService) TransitRoute(ctx context.Context, req TransitRouteRequest) (TransitRouteResult, error) {
+	f.lastRoute = req
+	return TransitRouteResult{
+		Agency: TransitAgency{ID: "mdb-29", Label: "LA Metro Bus"}, From: req.From, To: req.To,
+		Found: true, Rides: 1, Minutes: 41,
+		Legs: []TransitRouteLeg{{Kind: "ride", FromName: "Union Station", ToName: "7th St",
+			RouteShortName: "B", RouteTypeName: "subway"}},
+	}, nil
 }
 
 func TestWhoAmIHandler(t *testing.T) {

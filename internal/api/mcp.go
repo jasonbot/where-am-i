@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -104,8 +105,12 @@ type RouteInput struct {
 	// one point.
 	MaxLoads int `json:"max_loads,omitempty" jsonschema:"maximum row-group loads before giving up, default 12"`
 	// Weight is a JavaScript weight(t) -> multiplier on travel time, to steer the
-	// route away from something or toward it.
-	Weight string `json:"weight,omitempty" jsonschema:"JavaScript defining weight(t) -> a multiplier on travel time"`
+	// route away from something or toward it. It may return {weight, seconds}
+	// instead, where seconds is how long the segment takes.
+	Weight string `json:"weight,omitempty" jsonschema:"JavaScript defining weight(t) -> a multiplier on travel time, or {weight, seconds}"`
+	// Start is the departure time, RFC 3339. With it, the clock advances along
+	// the route and each leg carries its own start and arrive time.
+	Start string `json:"start,omitempty" jsonschema:"RFC 3339 departure time, e.g. 2026-07-04T17:30:00-07:00; gives the route a clock"`
 }
 
 type IsochroneInput struct {
@@ -402,6 +407,7 @@ func MCPServer(svc Service) *mcp.Server {
 			Mode:     in.Mode,
 			MaxLoads: in.MaxLoads,
 			Weight:   in.Weight,
+			Start:    in.Start,
 		})
 		if err != nil {
 			return errorResult(err), RouteResult{}, nil
@@ -409,6 +415,10 @@ func MCPServer(svc Service) *mcp.Server {
 		var b strings.Builder
 		fmt.Fprintf(&b, "%s route: %.0f m, %.1f min, %d nodes (snapped %.0f m / %.0f m from the ends)",
 			res.Mode, res.Meters, res.Minutes, res.Nodes, res.SnapFromM, res.SnapToM)
+		if res.Start != nil && res.Arrive != nil {
+			fmt.Fprintf(&b, "\n  departs %s, arrives %s",
+				res.Start.Format(time.RFC3339), res.Arrive.Format(time.RFC3339))
+		}
 		if res.CostedSeconds > 0 && res.Seconds > 0 && res.CostedSeconds/res.Seconds > 1.05 {
 			fmt.Fprintf(&b, "\n  weighted: the search minimised %.1f min of costed time", res.CostedSeconds/60)
 		}
@@ -421,7 +431,12 @@ func MCPServer(svc Service) *mcp.Server {
 			if name == "" {
 				name = "(unnamed)"
 			}
-			fmt.Fprintf(&b, "\n  %6.0f m  %5.1f min  %s", leg.Meters, leg.Seconds/60, name)
+			if leg.Arrive != nil {
+				fmt.Fprintf(&b, "\n  %6.0f m  %5.1f min  arrive %s  %s",
+					leg.Meters, leg.Seconds/60, leg.Arrive.Format("15:04:05"), name)
+			} else {
+				fmt.Fprintf(&b, "\n  %6.0f m  %5.1f min  %s", leg.Meters, leg.Seconds/60, name)
+			}
 			if shown++; shown == 12 {
 				b.WriteString("\n  …")
 				break
@@ -681,6 +696,10 @@ func MCPServer(svc Service) *mcp.Server {
 		fmt.Fprintf(&b, "  budget %d MB per query, %d row groups per file", res.ByteBudgetMB, res.MaxRowGroups)
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: b.String()}}}, res, nil
 	})
+
+	// The transit tools read the second data source: GTFS feeds from the
+	// Mobility Database catalog.
+	registerTransitTools(s, svc)
 
 	return s
 }

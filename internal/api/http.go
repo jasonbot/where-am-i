@@ -123,6 +123,8 @@ func Handler(svc Service) http.Handler {
 			Mode:     q.Get("mode"),
 			Workers:  int(atof(q.Get("workers"))),
 			MaxLoads: int(atof(q.Get("max_loads"))),
+			Weight:   q.Get("weight"),
+			Start:    q.Get("start"),
 		}
 		if v := q.Get("bbox"); v != "" {
 			for _, p := range splitComma(v) {
@@ -212,6 +214,7 @@ func Handler(svc Service) http.Handler {
 	mux.HandleFunc("GET /v1/bench", handleBench(svc))
 	mux.HandleFunc("POST /v1/bench", handleBench(svc))
 	mux.HandleFunc("QUERY /v1/bench", handleBench(svc))
+	registerTransit(mux, svc)
 	return mux
 }
 

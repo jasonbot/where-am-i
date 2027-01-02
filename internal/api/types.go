@@ -30,6 +30,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 )
 
 // Version is the release string the CLI, the REST server and the MCP server all
@@ -56,6 +57,15 @@ type Service interface {
 	BuildIndex(ctx context.Context, req IndexRequest) (IndexResult, error)
 	Bench(ctx context.Context, req BenchRequest) (BenchResult, error)
 	Health(ctx context.Context, req HealthRequest) (HealthResult, error)
+
+	// The transit verbs read a second data source: GTFS feeds found through the
+	// Mobility Database catalog. Agencies, then one agency's stops, then the
+	// schedule at one stop.
+	TransitAgencies(ctx context.Context, req TransitAgenciesRequest) (TransitAgenciesResult, error)
+	TransitFeed(ctx context.Context, req TransitFeedRequest) (TransitFeedResult, error)
+	TransitStops(ctx context.Context, req TransitStopsRequest) (TransitStopsResult, error)
+	TransitDepartures(ctx context.Context, req TransitDeparturesRequest) (TransitDeparturesResult, error)
+	TransitRoute(ctx context.Context, req TransitRouteRequest) (TransitRouteResult, error)
 }
 
 // ErrNotFound marks an error as a missing referent rather than a bad request,
@@ -341,10 +351,16 @@ type RouteRequest struct {
 	Workers int `json:"workers,omitempty"`
 	// MaxLoads bounds the on-demand widening loop; default 12.
 	MaxLoads int `json:"max_loads,omitempty"`
-	// Weight is JavaScript source (or a path to it) defining weight(t) -> a
-	// multiplier on travel time, so the search minimises something other than
-	// time. Empty routes on time.
+	// Weight is JavaScript source (or a path to it) defining weight(t), which
+	// returns a multiplier on travel time or {weight, seconds}, so the search
+	// minimises something other than time. Empty routes on time.
 	Weight string `json:"weight,omitempty"`
+	// Start is when the journey sets out, as RFC 3339, e.g.
+	// 2026-07-04T17:30:00-07:00. When given, the clock advances along the route
+	// by each edge's travel time, every leg carries its own start and arrive
+	// time, and a weight script can read t.at to price rush hour differently.
+	// Empty means the route has no clock.
+	Start string `json:"start,omitempty" jsonschema:"RFC 3339 departure time, e.g. 2026-07-04T17:30:00-07:00"`
 }
 
 // RouteLeg is one named stretch of a route.
@@ -352,6 +368,10 @@ type RouteLeg struct {
 	Name    string  `json:"name,omitempty"`
 	Meters  float64 `json:"meters"`
 	Seconds float64 `json:"seconds"`
+	// Start and Arrive are the leg's span on the journey clock, present only
+	// when the request gave a start time.
+	Start  *time.Time `json:"start,omitempty"`
+	Arrive *time.Time `json:"arrive,omitempty"`
 }
 
 // RouteResult is the path, its cost, and what loading it read.
@@ -365,6 +385,11 @@ type RouteResult struct {
 	CostedSeconds float64    `json:"costed_seconds,omitempty"`
 	Nodes         int        `json:"nodes"`
 	Legs          []RouteLeg `json:"legs,omitempty"`
+	// Start and Arrive are the journey clock, present only when the request gave
+	// a start time. Arrive is Start plus the travel time, after any overrides a
+	// weight script made.
+	Start  *time.Time `json:"start,omitempty"`
+	Arrive *time.Time `json:"arrive,omitempty"`
 	// SnapFromM and SnapToM are how far the ends were from the nearest junction.
 	SnapFromM float64 `json:"snap_from_m"`
 	SnapToM   float64 `json:"snap_to_m"`
@@ -559,6 +584,7 @@ type TileScanRow struct {
 // TileResult is the archive header plus what each zoom holds.
 type TileResult struct {
 	Theme           string        `json:"theme"`
+	Release         string        `json:"release"`
 	URL             string        `json:"url"`
 	SizeBytes       int64         `json:"size_bytes"`
 	MinZoom         int           `json:"min_zoom"`
@@ -693,13 +719,16 @@ type HealthRequest struct{}
 // HealthResult is what the server knows about itself: the release it tracks, the
 // directories it reads and writes, and the budget one query may spend.
 type HealthResult struct {
-	Status       string `json:"status"`
-	Version      string `json:"version"`
-	Release      string `json:"release,omitempty"`
-	CacheDir     string `json:"cache_dir,omitempty"`
-	BlockDir     string `json:"block_dir,omitempty"`
-	IndexDir     string `json:"index_dir,omitempty"`
-	IndexPath    string `json:"index_path,omitempty"`
+	Status    string `json:"status"`
+	Version   string `json:"version"`
+	Release   string `json:"release,omitempty"`
+	CacheDir  string `json:"cache_dir,omitempty"`
+	BlockDir  string `json:"block_dir,omitempty"`
+	IndexDir  string `json:"index_dir,omitempty"`
+	IndexPath string `json:"index_path,omitempty"`
+	// TransitDir is the transit cache: the Mobility Database catalog and the
+	// indexed GTFS feeds.
+	TransitDir   string `json:"transit_dir,omitempty"`
 	IndexBuilt   bool   `json:"index_built"`
 	IndexBytes   int64  `json:"index_bytes,omitempty"`
 	ByteBudgetMB int64  `json:"byte_budget_mb,omitempty"`

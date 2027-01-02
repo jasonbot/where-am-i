@@ -19,7 +19,8 @@ import (
 func buildService(release string, block int64, disk string, debug bool) *where.Service {
 	f := overture.NewFetcher(overture.FetchOptions{BlockSize: block, Dir: disk})
 	af := overture.NewFetcher(overture.FetchOptions{BlockSize: 128 << 10, Dir: disk})
-	svc := &where.Service{Cat: newCatalog(release), Fetch: f, ArchiveFetch: af, IndexDir: cacheDir(), BlockDir: disk, TaxDir: disk}
+	svc := &where.Service{Cat: newCatalog(release), Fetch: f, ArchiveFetch: af, IndexDir: cacheDir(),
+		BlockDir: disk, TaxDir: disk, TransitDir: cacheDir() + "/transit"}
 	if debug {
 		svc.Debug = func(format string, a ...any) { fmt.Fprintf(os.Stderr, "  · "+format+"\n", a...) }
 	}
@@ -30,6 +31,7 @@ func runServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	addr := fs.String("addr", ":8787", "listen address")
 	release := fs.String("release", "", "pin an Overture release")
+	addCatalogFlags(fs)
 	block := fs.Int64("block", 1<<20, "parquet fetch block size in bytes")
 	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
 	debug := fs.Bool("debug", false, "log one line per phase to stderr")
@@ -59,6 +61,7 @@ func runServe(args []string) error {
 func runMCP(args []string) error {
 	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
 	release := fs.String("release", "", "pin an Overture release")
+	addCatalogFlags(fs)
 	block := fs.Int64("block", 1<<20, "parquet fetch block size in bytes")
 	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
 	debug := fs.Bool("debug", false, "log one line per phase to stderr")

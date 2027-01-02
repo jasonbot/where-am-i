@@ -14,6 +14,7 @@ import (
 	"github.com/jasonbot/where-am-i/internal/geo"
 	"github.com/jasonbot/where-am-i/internal/overture"
 	"github.com/jasonbot/where-am-i/internal/taxonomy"
+	"github.com/jasonbot/where-am-i/internal/transit"
 	"github.com/parquet-go/parquet-go"
 )
 
@@ -46,6 +47,11 @@ type Service struct {
 	// CodeURL overrides the airport code table URL.
 	CodeURL string
 
+	// TransitDir is the root of the transit cache: the copy of the Mobility
+	// Database catalog and one fetched, indexed GTFS feed per authority.
+	// Empty means transit is off.
+	TransitDir string
+
 	archerMu sync.Mutex
 	archers  map[string]*pmtilesArchive
 	idxMu    sync.Mutex
@@ -58,6 +64,9 @@ type Service struct {
 
 	codeMu  sync.Mutex
 	codeTab *codes.Table
+
+	trMu    sync.Mutex
+	trFeeds map[string]*transit.Feed
 }
 
 // subtype order, biggest first.

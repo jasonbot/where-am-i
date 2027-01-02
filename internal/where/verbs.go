@@ -155,24 +155,12 @@ func (s *Service) TileDump(ctx context.Context, req api.TileRequest) (api.TileRe
 	if theme == "" {
 		theme = "divisions"
 	}
-	url, err := s.Cat.ThemeArchive(theme)
-	if err != nil {
-		return api.TileResult{}, err
-	}
-	f := s.Fetch
-	if s.ArchiveFetch != nil {
-		f = s.ArchiveFetch
-	}
-	at, size, err := f.Reader(url)
-	if err != nil {
-		return api.TileResult{}, err
-	}
-	a, err := pmtiles.Open(at, size)
+	a, size, arc, err := OpenArchive(s.Cat, s.archiveFetcher(), theme)
 	if err != nil {
 		return api.TileResult{}, err
 	}
 	out := api.TileResult{
-		Theme: theme, URL: url, SizeBytes: size,
+		Theme: theme, URL: arc.URL, Release: arc.Release, SizeBytes: size,
 		MinZoom: int(a.H.MinZoom), MaxZoom: int(a.H.MaxZoom),
 		TileType: int(a.H.TileType), TileCompression: int(a.H.TileCompression),
 		Bounds: []float64{a.H.MinLon, a.H.MinLat, a.H.MaxLon, a.H.MaxLat},
@@ -534,7 +522,7 @@ func (s *Service) Health(ctx context.Context, req api.HealthRequest) (api.Health
 	_ = ctx
 	out := api.HealthResult{
 		Status: "ok", Version: api.Version,
-		IndexDir: s.IndexDir, BlockDir: s.BlockDir,
+		IndexDir: s.IndexDir, BlockDir: s.BlockDir, TransitDir: s.TransitDir,
 		ByteBudgetMB: s.ByteBudget >> 20, MaxRowGroups: s.MaxRowGroups,
 	}
 	if s.Cat != nil {

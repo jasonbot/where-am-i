@@ -7,6 +7,7 @@ import (
 
 	"github.com/jasonbot/where-am-i/internal/geo"
 	"github.com/jasonbot/where-am-i/internal/mvt"
+	"github.com/jasonbot/where-am-i/internal/overture"
 	"github.com/jasonbot/where-am-i/internal/pmtiles"
 )
 
@@ -211,25 +212,67 @@ func (a *pmtilesArchive) open() error {
 	if a.arch != nil {
 		return nil
 	}
-	url, err := a.svc.Cat.ThemeArchive(a.theme)
-	if err != nil {
-		return err
-	}
 	f := a.svc.Fetch
 	if a.svc.ArchiveFetch != nil {
 		f = a.svc.ArchiveFetch
 	}
-	at, size, err := f.Reader(url)
-	if err != nil {
-		return err
-	}
-	arch, err := pmtiles.Open(at, size)
+	arch, _, _, err := OpenArchive(a.svc.Cat, f, a.theme)
 	if err != nil {
 		return err
 	}
 	a.arch = arch
 	a.maxZoom = arch.H.MaxZoom
 	return nil
+}
+
+// ArchiveFetch is the fetcher a Service reads PMTiles archives with.
+func (s *Service) archiveFetcher() *overture.Fetcher {
+	if s.ArchiveFetch != nil {
+		return s.ArchiveFetch
+	}
+	return s.Fetch
+}
+
+// OpenArchive resolves a theme's PMTiles archive and opens it. A release can
+// move or withdraw the archive a document names while the document keeps its
+// cached copy, so an archive that is gone is resolved again before the failure
+// is reported: the second document usually names a live object, and if it does
+// not, the archive's derived location is tried before giving up.
+func OpenArchive(cat *overture.Catalog, f *overture.Fetcher, theme string) (*pmtiles.Archive, int64, overture.Archive, error) {
+	arc, err := cat.ThemeArchive(theme)
+	if err != nil {
+		return nil, 0, arc, err
+	}
+	at, size, err := f.Reader(arc.URL)
+	if err != nil && overture.IsGone(err) {
+		if rerr := cat.Refresh(theme); rerr == nil {
+			if again, e := cat.ThemeArchive(theme); e == nil && again.URL != arc.URL {
+				arc = again
+				at, size, err = f.Reader(arc.URL)
+			}
+		}
+		// Still gone: the document names a host that no longer has the
+		// object, so fall back to where archives live under the tiles base.
+		for _, u := range arc.Candidates() {
+			if err == nil || !overture.IsGone(err) {
+				break
+			}
+			if u == arc.URL {
+				continue
+			}
+			if at, size, err = f.Reader(u); err == nil {
+				arc.URL = u
+			}
+		}
+	}
+	if err != nil {
+		return nil, 0, arc, fmt.Errorf("overture: %s archive of release %s: %w", theme, arc.Release, err)
+	}
+	a, err := pmtiles.Open(at, size)
+	if err != nil {
+		return nil, 0, arc, fmt.Errorf("overture: %s archive of release %s: %w", theme, arc.Release, err)
+	}
+	return a, size, arc, nil
 }
 
 func (a *pmtilesArchive) rootEntries() []pmtiles.Entry {

@@ -19,8 +19,8 @@ func TestJSCostWeightsTurns(t *testing.T) {
 		turn float64
 		want float64
 	}{{-90, 20}, {90, 1}, {-10, 1}} {
-		if got, _ := fn(Traversal{TurnDeg: c.turn, State: State{}}); got != c.want {
-			t.Errorf("turn %.0f weighted %v, want %v", c.turn, got, c.want)
+		if got := fn(Traversal{TurnDeg: c.turn, State: State{}}); got.Weight != c.want {
+			t.Errorf("turn %.0f weighted %v, want %v", c.turn, got.Weight, c.want)
 		}
 	}
 }
@@ -44,8 +44,7 @@ function weight(t) {
 	}
 	var got []float64
 	for i := 0; i < 5; i++ {
-		w, _ := fn(Traversal{State: State{}})
-		got = append(got, w)
+		got = append(got, fn(Traversal{State: State{}}).Weight)
 	}
 	if got[0] != 1 || got[3] != 5 {
 		t.Fatalf("journey counter did not persist: %v", got)
@@ -55,7 +54,7 @@ function weight(t) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w, _ := fn2(Traversal{State: State{}}); w != 1 {
+	if w := fn2(Traversal{State: State{}}).Weight; w != 1 {
 		t.Fatalf("a fresh run kept the old journey (weight %v)", w)
 	}
 }
@@ -75,22 +74,25 @@ function weight(t) {
 		t.Fatal(err)
 	}
 	state := State{}
-	var weight float64
 	// The budget is two left turns; the third is the one that costs.
 	for i := 0; i < 2; i++ {
-		if weight, state = fn(Traversal{TurnDeg: -90, Name: "Left Street", State: state}); weight != 1 {
-			t.Fatalf("left turn %d weighted %v, want 1", i+1, weight)
+		got := fn(Traversal{TurnDeg: -90, Name: "Left Street", State: state})
+		if got.Weight != 1 {
+			t.Fatalf("left turn %d weighted %v, want 1", i+1, got.Weight)
 		}
+		state = got.Next
 	}
-	if weight, state = fn(Traversal{TurnDeg: -90, Name: "Left Street", State: state}); weight != 50 {
-		t.Fatalf("third left turn weighted %v, want 50", weight)
+	third := fn(Traversal{TurnDeg: -90, Name: "Left Street", State: state})
+	if third.Weight != 50 {
+		t.Fatalf("third left turn weighted %v, want 50", third.Weight)
 	}
+	state = third.Next
 	if state.Get("lefts") != 3 || state["last_turn_deg"] != -90 {
 		t.Fatalf("state = %v", state)
 	}
 	// A right turn is free and still advances the counter's neighbour state.
-	if w, next := fn(Traversal{TurnDeg: 90, Name: "Right Street", State: state}); w != 1 || next.Get("lefts") != 3 {
-		t.Fatalf("right turn: weight=%v state=%v", w, next)
+	if got := fn(Traversal{TurnDeg: 90, Name: "Right Street", State: state}); got.Weight != 1 || got.Next.Get("lefts") != 3 {
+		t.Fatalf("right turn: weight=%v state=%v", got.Weight, got.Next)
 	}
 	// Forking: mutating a clone must not touch the original.
 	clone := state.Clone()
@@ -118,11 +120,11 @@ func TestJSCostRejectsBadScripts(t *testing.T) {
 
 func TestCostCacheCallsOncePerEdge(t *testing.T) {
 	calls := 0
-	cache := newCostCache(func(t Traversal) (float64, State) { calls++; return 2, t.State })
+	cache := newCostCache(func(t Traversal) Cost { calls++; return Cost{Weight: 2, Next: t.State} })
 	e := halfEdge{seg: 7}
 	for i := 0; i < 5; i++ {
-		if got, _ := cache.weight(3, 0, e, Traversal{State: State{}}); got != 2 {
-			t.Fatalf("weight = %v", got)
+		if got := cache.weight(3, 0, e, Traversal{State: State{}}); got.weight != 2 {
+			t.Fatalf("weight = %v", got.weight)
 		}
 	}
 	if calls != 1 {
@@ -141,13 +143,19 @@ func TestCostCacheCallsOncePerEdge(t *testing.T) {
 
 func TestCostCacheSanitises(t *testing.T) {
 	e := halfEdge{seg: 1}
-	neg := newCostCache(func(t Traversal) (float64, State) { return -3, t.State })
-	if got, _ := neg.weight(0, 0, e, Traversal{State: State{}}); got != 1 {
-		t.Fatalf("negative weight became %v, want 1", got)
+	neg := newCostCache(func(t Traversal) Cost { return Cost{Weight: -3, Next: t.State} })
+	if got := neg.weight(0, 0, e, Traversal{State: State{}}); got.weight != 1 {
+		t.Fatalf("negative weight became %v, want 1", got.weight)
 	}
-	big := newCostCache(func(t Traversal) (float64, State) { return 1e9, t.State })
-	if got, _ := big.weight(0, 0, e, Traversal{State: State{}}); got != 1000 {
-		t.Fatalf("huge weight became %v, want 1000", got)
+	big := newCostCache(func(t Traversal) Cost { return Cost{Weight: 1e9, Next: t.State} })
+	if got := big.weight(0, 0, e, Traversal{State: State{}}); got.weight != 1000 {
+		t.Fatalf("huge weight became %v, want 1000", got.weight)
+	}
+	// A negative travel time is "no override", and a missing next state falls
+	// back to the arriving one.
+	odd := newCostCache(func(t Traversal) Cost { return Cost{Weight: 1, Seconds: -5} })
+	if got := odd.weight(0, 0, e, Traversal{State: State{"a": 1}}); got.secs != 0 || got.next.Get("a") != 1 {
+		t.Fatalf("negative seconds became %v (state %v)", got.secs, got.next)
 	}
 }
 

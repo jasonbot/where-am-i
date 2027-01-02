@@ -178,7 +178,32 @@ func (f *Fetcher) size(url string) (int64, error) {
 	if resp.ContentLength > 0 && resp.StatusCode == http.StatusOK {
 		return resp.ContentLength, nil
 	}
-	return 0, fmt.Errorf("overture: cannot determine size of %s (status %d)", url, resp.StatusCode)
+	return 0, &StatusError{URL: url, Code: resp.StatusCode, Op: "determine the size"}
+}
+
+// StatusError is an HTTP status the fetcher cannot use: the object is missing,
+// withdrawn or the server refused the range request.
+type StatusError struct {
+	URL  string
+	Code int
+	Op   string // "" for a plain GET
+}
+
+func (e *StatusError) Error() string {
+	if e.Op == "" {
+		return fmt.Sprintf("overture: %s: status %d", e.URL, e.Code)
+	}
+	return fmt.Sprintf("overture: cannot %s of %s (status %d)", e.Op, e.URL, e.Code)
+}
+
+// IsGone reports whether err says the object is gone for good: a 410, or a 404
+// where it used to be, both of which mean "stop retrying, resolve again".
+func IsGone(err error) bool {
+	var se *StatusError
+	if errors.As(err, &se) {
+		return se.Code == http.StatusGone || se.Code == http.StatusNotFound
+	}
+	return false
 }
 
 func lastSlash(s string) int {
@@ -400,9 +425,9 @@ func (f *Fetcher) rangeGet(url string, lo, hi int64) (data []byte, retry bool, e
 		// The server ignored Range: refuse rather than pull the whole file.
 		return nil, false, fmt.Errorf("overture: %s ignored range request (%d bytes)", url, resp.ContentLength)
 	case resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests:
-		return nil, true, fmt.Errorf("overture: %s: status %d", url, resp.StatusCode)
+		return nil, true, &StatusError{URL: url, Code: resp.StatusCode}
 	default:
-		return nil, false, fmt.Errorf("overture: %s: status %d", url, resp.StatusCode)
+		return nil, false, &StatusError{URL: url, Code: resp.StatusCode}
 	}
 	want := hi - lo + 1
 	buf, err := io.ReadAll(io.LimitReader(resp.Body, want+1))

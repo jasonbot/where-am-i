@@ -45,6 +45,7 @@ func runReverse(args []string) error {
 	asJSON := fs.Bool("json", false, "print the api.ReverseResult as JSON")
 	debug := fs.Bool("debug", false, "print one line per phase")
 	release := fs.String("release", "", "pin an Overture release")
+	addCatalogFlags(fs)
 	block := fs.Int64("block", 1<<20, "fetch block size in bytes")
 	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
 	_ = fs.Parse(args)
@@ -97,6 +98,7 @@ func runGeocode(args []string) error {
 	asJSON := fs.Bool("json", false, "print the api.GeocodeResult as JSON")
 	debug := fs.Bool("debug", false, "print one line per phase")
 	release := fs.String("release", "", "pin an Overture release")
+	addCatalogFlags(fs)
 	block := fs.Int64("block", 1<<20, "fetch block size in bytes")
 	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
 	_ = fs.Parse(args)
@@ -143,6 +145,7 @@ func runGeocode(args []string) error {
 func runIndex(args []string) error {
 	fs := flag.NewFlagSet("index", flag.ExitOnError)
 	release := fs.String("release", "", "pin an Overture release")
+	addCatalogFlags(fs)
 	block := fs.Int64("block", 1<<20, "fetch block size in bytes")
 	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
 	langs := fs.String("languages", "en", "comma-separated language tags to keep localized names for, e.g. en,ml,zh-Hans")

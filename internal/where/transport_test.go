@@ -1,6 +1,7 @@
 package where
 
 import (
+	"fmt"
 	"math"
 	"testing"
 )
@@ -144,4 +145,47 @@ func TestSnappingAndAdjacentLegMerging(t *testing.T) {
 		t.Fatalf("adjacent same-name legs did not merge: %+v", rt.Legs)
 	}
 	_ = names
+}
+
+// TestNearestUsablePrefersTheStreetAtYourFeet: a big component four hundred
+// metres away must not beat the street network five metres away. Snapping to
+// the biggest component in reach is what turned a 536 m walk into a 2.7 km one.
+func TestNearestUsablePrefersTheStreetAtYourFeet(t *testing.T) {
+	net := Network{Connectors: map[string][2]float64{}}
+	var segs []Segment
+	// A short residential chain right beside the query point.
+	for i := 0; i < 22; i++ {
+		id := fmt.Sprintf("near%d", i)
+		net.Connectors[id] = [2]float64{-122.7000, 45.5200 + float64(i)*0.00005}
+		net.Connectors[id+"b"] = [2]float64{-122.6999, 45.5200 + float64(i)*0.00005}
+		segs = append(segs, Segment{ID: "nearseg" + id, Class: "residential", Connects: []string{id, id + "b"},
+			Line: [][2]float64{net.Connectors[id], net.Connectors[id+"b"]}})
+		if i > 0 {
+			prev := fmt.Sprintf("near%d", i-1)
+			segs = append(segs, Segment{ID: "nearlink" + id, Class: "residential", Connects: []string{prev, id},
+				Line: [][2]float64{net.Connectors[prev], net.Connectors[id]}})
+		}
+	}
+	// A much larger grid of streets 400 m to the east.
+	for i := 0; i < 60; i++ {
+		id := fmt.Sprintf("far%d", i)
+		net.Connectors[id] = [2]float64{-122.6950, 45.5200 + float64(i)*0.00005}
+		net.Connectors[id+"b"] = [2]float64{-122.6949, 45.5200 + float64(i)*0.00005}
+		segs = append(segs, Segment{ID: "farseg" + id, Class: "residential", Connects: []string{id, id + "b"},
+			Line: [][2]float64{net.Connectors[id], net.Connectors[id+"b"]}})
+		if i > 0 {
+			prev := fmt.Sprintf("far%d", i-1)
+			segs = append(segs, Segment{ID: "farlink" + id, Class: "residential", Connects: []string{prev, id},
+				Line: [][2]float64{net.Connectors[prev], net.Connectors[id]}})
+		}
+	}
+	net.Segments = segs
+	g, _ := BuildGraph(net, ModeWalk)
+	nodes, dists := g.NearestUsable(-122.69995, 45.52003, 1, 20)
+	if len(nodes) == 0 {
+		t.Fatal("no node snapped")
+	}
+	if dists[0] > 30 {
+		t.Fatalf("snapped %.0f m away, to the far grid rather than the street at hand", dists[0])
+	}
 }

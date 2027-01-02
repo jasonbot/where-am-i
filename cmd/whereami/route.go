@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jasonbot/where-am-i/internal/geo"
 	"github.com/jasonbot/where-am-i/internal/overture"
@@ -24,10 +25,12 @@ func runRoute(args []string) error {
 	parts := fs.String("parts", "", "part cache (default: <cache>/transport)")
 	onDemand := fs.Bool("on-demand", true, "pull only the row groups the search needs (default); -bbox extracts an area up front instead")
 	loads := fs.Int("loads", 12, "on-demand: maximum row-group loads before giving up")
-	weight := fs.String("weight", "", "JavaScript file (or inline source) defining weight(t) -> multiplier on travel time")
+	weight := fs.String("weight", "", "JavaScript file (or inline source) defining weight(t) -> multiplier on travel time, or {weight, seconds}")
+	startStr := fs.String("start", "", "departure time, RFC 3339 (e.g. 2026-07-04T17:30:00-07:00) or \"now\"; updates the clock along the route")
 	asJSON := fs.Bool("json", false, "print the route as JSON")
 	debug := fs.Bool("debug", false, "print extraction detail")
 	release := fs.String("release", "", "pin an Overture release")
+	addCatalogFlags(fs)
 	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
 	_ = fs.Parse(args)
 
@@ -41,6 +44,15 @@ func runRoute(args []string) error {
 	toLat, toLon, err := parseLatLon(*to)
 	if err != nil {
 		return err
+	}
+
+	var start time.Time
+	if *startStr != "" {
+		if strings.EqualFold(*startStr, "now") {
+			start = time.Now()
+		} else if start, err = time.Parse(time.RFC3339, *startStr); err != nil {
+			return fmt.Errorf("-start %q is not an RFC 3339 time, e.g. 2026-07-04T17:30:00-07:00", *startStr)
+		}
 	}
 
 	var rect geo.Rect
@@ -82,7 +94,7 @@ func runRoute(args []string) error {
 	if *bbox == "" && *onDemand {
 		// Best effort: pull the row groups around both ends, then widen around
 		// whichever node came closest to the destination until a path exists.
-		r := svc.NewRouter(where.RouterOptions{Mode: where.Mode(*mode), PartsDir: pd, Workers: *workers, MaxLoads: *loads, Cost: cost})
+		r := svc.NewRouter(where.RouterOptions{Mode: where.Mode(*mode), PartsDir: pd, Workers: *workers, MaxLoads: *loads, Cost: cost, Start: start})
 		if rt, err = r.Route(fromLon, fromLat, toLon, toLat); err != nil {
 			return err
 		}
@@ -112,7 +124,7 @@ func runRoute(args []string) error {
 		}
 		fromNode, fromSnap := g.Nearest(fromLon, fromLat)
 		toNode, toSnap := g.Nearest(toLon, toLat)
-		rt, _ = g.FindRouteCosted(fromNode, toNode, where.Mode(*mode), names, cost)
+		rt, _ = g.FindRouteCostedAt(fromNode, toNode, where.Mode(*mode), names, cost, start)
 		rt.SnapFrom, rt.SnapTo = fromSnap, toSnap
 		if rt.Meters == 0 {
 			return fmt.Errorf("no route found (snapped %.0f m and %.0f m from the ends)", fromSnap, toSnap)
@@ -126,6 +138,10 @@ func runRoute(args []string) error {
 	}
 	fmt.Printf("%s route: %.0f m, %.1f min, %d nodes (snapped %.0f m / %.0f m)\n",
 		rt.Mode, rt.Meters, rt.Seconds/60, rt.Nodes, rt.SnapFrom, rt.SnapTo)
+	if rt.Start != nil && rt.Arrive != nil {
+		fmt.Printf("  departs %s, arrives %s\n",
+			rt.Start.Format("2006-01-02 15:04:05 MST"), rt.Arrive.Format("2006-01-02 15:04:05 MST"))
+	}
 	if rt.CostedSeconds > 0 && rt.Seconds > 0 && rt.CostedSeconds/rt.Seconds > 1.05 {
 		fmt.Printf("  weighted: the search minimised %.1f min of costed time\n", rt.CostedSeconds/60)
 	}
@@ -138,7 +154,12 @@ func runRoute(args []string) error {
 		if name == "" {
 			name = "(unnamed)"
 		}
-		fmt.Printf("  %6.0f m  %5.1f min  %s\n", leg.Meters, leg.Seconds/60, name)
+		if leg.Arrive != nil {
+			fmt.Printf("  %6.0f m  %5.1f min  arrive %s  %s\n",
+				leg.Meters, leg.Seconds/60, leg.Arrive.Format("15:04:05"), name)
+		} else {
+			fmt.Printf("  %6.0f m  %5.1f min  %s\n", leg.Meters, leg.Seconds/60, name)
+		}
 		if shown++; shown == 12 {
 			fmt.Println("  …")
 			break

@@ -45,6 +45,7 @@ func TestMCPToolNames(t *testing.T) {
 		"category_search", "category_get", "route", "isochrone",
 		"scan_region", "theme_info", "tile_dump", "warm_region", "prune_cache",
 		"build_index", "bench", "health",
+		"transit_agencies", "transit_feed", "transit_stops", "transit_departures", "transit_route",
 	} {
 		if !got[want] {
 			t.Errorf("tool %s is not registered", want)
@@ -69,6 +70,40 @@ func call(t *testing.T, cs *mcp.ClientSession, name string, args any) string {
 		}
 	}
 	return b.String()
+}
+
+func TestMCPTransitTools(t *testing.T) {
+	f := &fakeService{}
+	cs := connect(t, f)
+
+	text := call(t, cs, "transit_agencies", map[string]any{"lat": 34.05, "lon": -118.25})
+	if !strings.Contains(text, "mdb-29") || !strings.Contains(text, "11884 stops") {
+		t.Errorf("transit_agencies text = %q", text)
+	}
+	if f.lastAgencies.Point == nil || f.lastAgencies.Point.Lat != 34.05 {
+		t.Errorf("agencies request = %+v", f.lastAgencies)
+	}
+
+	text = call(t, cs, "transit_feed", map[string]any{"agency": "mdb-29"})
+	if !strings.Contains(text, "LA Metro Bus") || f.lastFeed.Agency != "mdb-29" {
+		t.Errorf("transit_feed text = %q", text)
+	}
+
+	text = call(t, cs, "transit_stops", map[string]any{"agency": "mdb-29", "q": "Union Station"})
+	if !strings.Contains(text, "801") || !strings.Contains(text, "10 - Downtown") {
+		t.Errorf("transit_stops text = %q", text)
+	}
+	if f.lastTransitStops.Agency != "mdb-29" {
+		t.Errorf("stops request = %+v", f.lastTransitStops)
+	}
+
+	text = call(t, cs, "transit_departures", map[string]any{"agency": "mdb-29", "stop_id": "801", "mode": "all"})
+	if !strings.Contains(text, "Downtown") || !strings.Contains(text, "in 4 min") {
+		t.Errorf("transit_departures text = %q", text)
+	}
+	if f.lastDepartures.Mode != "all" {
+		t.Errorf("departures request = %+v", f.lastDepartures)
+	}
 }
 
 func TestMCPNewTools(t *testing.T) {

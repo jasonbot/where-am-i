@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -66,6 +67,8 @@ func main() {
 		err = runTile(os.Args[2:])
 	case "whoami":
 		err = runWhoAmI(os.Args[2:])
+	case "transit":
+		err = runTransit(os.Args[2:])
 	case "version":
 		fmt.Println("whereami dev")
 	case "-h", "--help", "help":
@@ -76,6 +79,10 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
+		if errors.Is(err, errNoRoute) {
+			// The search printed why it has no route; the status is the answer.
+			os.Exit(1)
+		}
 		fmt.Fprintf(os.Stderr, "whereami: %v\n", err)
 		os.Exit(1)
 	}
@@ -88,6 +95,7 @@ commands:
   whoami   report the administrative chain around a fix
   poi      search places by radius or polygon, filtered by category
   categories  list, search and describe the place categories -category accepts
+  transit  transit agencies, stops and scheduled departures from GTFS feeds
   analyze  geometry ops on GeoJSON: buffer, intersect, union, difference, measure
   stats    count places inside an area, by category, with density
   scan     batch sweep of a region for places by name, resumable per row group
@@ -100,12 +108,15 @@ commands:
   prune    trim the block cache: other releases, then oldest blocks over the cap
   serve    REST server on /v1: whoami, reverse, geocode, poi, categories,
            geometry, stats, route, isochrone, scan, tile, info, warm, prune,
-           index, bench, health - each GET, POST or QUERY as it allows
+           index, bench, health, and transit/agencies, transit/stops,
+           transit/departures, transit/feed - each GET, POST or QUERY as it
+           allows
   mcp      MCP over stdio: one tool per verb above - where_am_i,
            reverse_geocode, geocode, poi_search, category_search,
            category_get, geometry_op, poi_stats, route, isochrone,
            scan_region, tile_dump, theme_info, warm_region, prune_cache,
-           build_index, bench, health
+           build_index, bench, health, transit_agencies, transit_stops,
+           transit_departures, transit_feed
   bench    time one point-radius POI query end to end (cold, then warm)
   info     list parquet parts for a theme/type and their extents
   tile     dump a theme's PMTiles tile for a point, zoom by zoom
@@ -127,9 +138,64 @@ func cacheDir() string {
 	return filepath.Join(home, ".cache", "whereami")
 }
 
+// catalogOverride and tilesOverride are -catalog and -tiles, set by
+// addCatalogFlags. They have to be read back here rather than threaded through
+// every command, because they all build their catalog through newCatalog.
+var (
+	catalogOverride string
+	tilesOverride   string
+)
+
+// addCatalogFlags registers -catalog and -tiles on a command's flag set.
+func addCatalogFlags(fs *flag.FlagSet) {
+	fs.StringVar(&catalogOverride, "catalog", "",
+		"STAC catalog base URL, or a comma-separated list of them tried in order (default\n"+
+			"$WHEREAMI_CATALOG, else "+overture.DefaultBase+" then "+overture.MirrorCatalog+")")
+	fs.StringVar(&tilesOverride, "tiles", "",
+		"PMTiles archive base, archives at <base>/tiles/<release>/<theme>.pmtiles\n"+
+			"(default $WHEREAMI_TILES, else "+overture.DefaultTilesBase+")")
+}
+
+// catalogBases splits -catalog / $WHEREAMI_CATALOG into the base and its
+// mirrors, defaulting to the STAC host and then the extras mirror: the STAC host
+// answers 410 to every release-scoped document while the mirror serves them all,
+// so a host move or a withdrawn document is a flag or an environment change, not
+// a rebuild.
+func catalogBases() (base string, mirrors []string) {
+	v := catalogOverride
+	if v == "" {
+		v = os.Getenv("WHEREAMI_CATALOG")
+	}
+	var bases []string
+	for _, b := range strings.Split(v, ",") {
+		if b = strings.TrimSpace(b); b != "" {
+			bases = append(bases, strings.TrimSuffix(b, "/"))
+		}
+	}
+	if len(bases) == 0 {
+		return overture.DefaultBase, []string{overture.MirrorCatalog}
+	}
+	return bases[0], bases[1:]
+}
+
+// tilesBase picks the PMTiles host: the flag, then the environment, then the
+// extras bucket the archives moved to.
+func tilesBase() string {
+	if tilesOverride != "" {
+		return tilesOverride
+	}
+	return os.Getenv("WHEREAMI_TILES")
+}
+
 func newCatalog(release string) *overture.Catalog {
-	dir := cacheDir() + "/catalog"
-	return &overture.Catalog{Release: release, CacheDir: dir}
+	base, mirrors := catalogBases()
+	return &overture.Catalog{
+		Release:  release,
+		Base:     base,
+		Mirrors:  mirrors,
+		Tiles:    tilesBase(),
+		CacheDir: cacheDir() + "/catalog",
+	}
 }
 
 type place struct {
@@ -150,6 +216,7 @@ func runBench(args []string) error {
 	limit := fs.Int("limit", 8, "results to print")
 	maxRG := fs.Int("max-rg", 12, "row groups per file, 0 = unlimited")
 	release := fs.String("release", "", "pin an Overture release (default: latest)")
+	addCatalogFlags(fs)
 	block := fs.Int64("block", 1<<20, "fetch block size in bytes")
 	diskCache := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory (empty: memory only)")
 	_ = fs.Parse(args)
@@ -297,6 +364,7 @@ func runWhoAmI(args []string) error {
 	lang := fs.String("lang", "", "preferred name languages, e.g. ml or ml,en (Overture uses BCP-47 tags)")
 	debug := fs.Bool("debug", false, "print one line per phase")
 	release := fs.String("release", "", "pin an Overture release (default: latest)")
+	addCatalogFlags(fs)
 	block := fs.Int64("block", 1<<20, "fetch block size in bytes")
 	disk := fs.String("disk", cacheDir()+"/blocks", "on-disk block cache directory")
 	_ = fs.Parse(args)
@@ -347,6 +415,7 @@ func runInfo(args []string) error {
 	theme := fs.String("theme", "places", "theme")
 	typ := fs.String("type", "place", "type")
 	release := fs.String("release", "", "pin an Overture release")
+	addCatalogFlags(fs)
 	_ = fs.Parse(args)
 	cat := newCatalog(*release)
 	rel, err := cat.Latest()

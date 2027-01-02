@@ -41,6 +41,16 @@ func (s *Service) Route(ctx context.Context, req api.RouteRequest) (api.RouteRes
 	if workers <= 0 {
 		workers = 8
 	}
+	// The clock is optional: without a start time the route is timeless, exactly
+	// as before.
+	var start time.Time
+	if req.Start != "" {
+		t, perr := time.Parse(time.RFC3339, req.Start)
+		if perr != nil {
+			return api.RouteResult{}, fmt.Errorf("start %q is not an RFC 3339 time, e.g. 2026-07-04T17:30:00-07:00", req.Start)
+		}
+		start = t
+	}
 	var cost CostFunc
 	if req.Weight != "" {
 		src := req.Weight
@@ -75,14 +85,14 @@ func (s *Service) Route(ctx context.Context, req api.RouteRequest) (api.RouteRes
 		}
 		fromNode, fromSnap := g.Nearest(req.From.Lon, req.From.Lat)
 		toNode, toSnap := g.Nearest(req.To.Lon, req.To.Lat)
-		rt, _ = g.FindRouteCosted(fromNode, toNode, mode, names, cost)
+		rt, _ = g.FindRouteCostedAt(fromNode, toNode, mode, names, cost, start)
 		rt.SnapFrom, rt.SnapTo = fromSnap, toSnap
 		if rt.Meters == 0 {
 			return api.RouteResult{}, fmt.Errorf("no route found (snapped %.0f m and %.0f m from the ends)", fromSnap, toSnap)
 		}
 		segments, nodes, bytes, elapsed = len(net.Segments), len(g.Nodes), net.Stats.Bytes, net.Stats.Elapsed
 	} else {
-		r := s.NewRouter(RouterOptions{Mode: mode, PartsDir: parts, Workers: workers, MaxLoads: req.MaxLoads, Cost: cost})
+		r := s.NewRouter(RouterOptions{Mode: mode, PartsDir: parts, Workers: workers, MaxLoads: req.MaxLoads, Cost: cost, Start: start})
 		if rt, err = r.Route(req.From.Lon, req.From.Lat, req.To.Lon, req.To.Lat); err != nil {
 			return api.RouteResult{}, err
 		}
@@ -94,10 +104,14 @@ func (s *Service) Route(ctx context.Context, req api.RouteRequest) (api.RouteRes
 		Mode: string(rt.Mode), Meters: rt.Meters, Seconds: rt.Seconds, Minutes: rt.Seconds / 60,
 		CostedSeconds: rt.CostedSeconds, Nodes: nodes, SnapFromM: rt.SnapFrom, SnapToM: rt.SnapTo,
 		Loads: loads, Segments: segments, Bytes: bytes, Widened: widened,
+		Start: rt.Start, Arrive: rt.Arrive,
 	}
 	out.ElapsedMS = elapsed.Milliseconds()
 	for _, leg := range rt.Legs {
-		out.Legs = append(out.Legs, api.RouteLeg{Name: leg.Name, Meters: leg.Meters, Seconds: leg.Seconds})
+		out.Legs = append(out.Legs, api.RouteLeg{
+			Name: leg.Name, Meters: leg.Meters, Seconds: leg.Seconds,
+			Start: leg.Start, Arrive: leg.Arrive,
+		})
 	}
 	return out, nil
 }
