@@ -65,7 +65,7 @@ type CategoryGetInput struct {
 }
 
 type GeometryInput struct {
-	Op   string `json:"op" jsonschema:"buffer, intersect, union: difference, simplify or measure"`
+	Op   string `json:"op" jsonschema:"buffer, intersect, union, difference, simplify or measure"`
 	A    string `json:"a,omitempty" jsonschema:"GeoJSON geometry, Feature or FeatureCollection"`
 	ARef string `json:"a_ref,omitempty" jsonschema:"a ref from an earlier result (geo_...), instead of a"`
 	B    string `json:"b,omitempty" jsonschema:"second geometry for intersect/union/difference"`

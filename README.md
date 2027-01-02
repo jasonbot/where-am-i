@@ -180,15 +180,15 @@ $ ./whereami analyze -op intersect -buffer 800 -b box.geojson -lat 37.738478 -lo
 intersect: 1767180 m2 (1.7672 km2)  4854 m perimeter/length  26 vertices
 ```
 
-Operations: `buffer`, `buffer_geodesic`, `intersect`, `union`, `difference`,
-`simplify`, `measure`. Input is GeoJSON, a ref, or an Overture id, and the same
+Operations: `buffer`, `intersect`, `union`, `difference`, `simplify`,
+`measure`. Input is GeoJSON, a ref, or an Overture id, and the same
 holds for the second shape.
 
 Areas and lengths are on the WGS84 ellipsoid, not a plane: a perimeter is the
 sum of its segments' geodesic lengths, and an area is the ellipsoid's area for
 the ring as drawn. `buffer` is geodesic too, so a radius means the same in every
-direction at every latitude; `buffer_geodesic` is the old name for it. Vertex
-counts follow a tolerance: `-tolerance`, default 0.5% of the radius.
+direction at every latitude. Vertex counts follow a tolerance: `-tolerance`,
+default 0.5% of the radius.
 
 REST `POST /v1/geometry`, MCP `geometry_op`.
 

@@ -251,10 +251,6 @@ type GeometryResult struct {
 	// Ref identifies this geometry, so the next call can pass it instead of
 	// sending the GeoJSON again.
 	Ref string `json:"ref,omitempty"`
-	// Geodesic marks a buffer, whose vertices are true geodesic destinations:
-	// every buffer is geodesic now, and the flag is kept for the callers that
-	// asked for one by name.
-	Geodesic bool `json:"geodesic,omitempty"`
 	// Source says where A came from: geojson, ref, division, place or address.
 	Source string `json:"source,omitempty"`
 	// Vertices is the number of coordinates in the result, and ToleranceM the

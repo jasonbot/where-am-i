@@ -66,17 +66,11 @@ func (s *Service) GeometryOp(ctx context.Context, req api.GeometryRequest) (api.
 	switch op {
 	case "", "measure", "area":
 		// measurement only
-	case "buffer", "buffer_geodesic", "geodesic_buffer", "buffer_sphere":
+	case "buffer":
 		if req.Meters <= 0 {
 			return api.GeometryResult{}, fmt.Errorf("where: a buffer needs meters > 0")
 		}
-		// Every buffer is a geodesic buffer: see internal/geom/buffer.go. The old
-		// names are kept so a caller that asked for the geodesic one keeps
-		// working, and they now mean the same thing.
 		out, err = geom.BufferTol(a, req.Meters, req.ToleranceM)
-		if op != "buffer" {
-			op = "buffer_geodesic"
-		}
 	case "simplify":
 		out, err = geom.Simplify(a, req.Meters)
 	case "intersect", "intersection", "clip", "union", "difference", "erase":
@@ -100,9 +94,7 @@ func (s *Service) GeometryOp(ctx context.Context, req api.GeometryRequest) (api.
 	}
 
 	res := api.GeometryResult{Op: op, Empty: geom.IsEmpty(out), Source: source}
-	buffered := op == "buffer" || op == "buffer_geodesic"
-	res.Geodesic = buffered
-	if buffered {
+	if op == "buffer" {
 		// A buffer's edges are arcs, not the straight lines drawn between the
 		// vertices, so its area is the geodesic-polygon area: the circle less the
 		// inscription the tolerance allowed.
@@ -112,7 +104,7 @@ func (s *Service) GeometryOp(ctx context.Context, req api.GeometryRequest) (api.
 	}
 	res.LengthM = geom.LengthM(out)
 	res.Vertices = out.DumpCoordinates().Length()
-	if buffered {
+	if op == "buffer" {
 		radius := req.Meters
 		if req.ToleranceM > 0 {
 			res.ToleranceM = req.ToleranceM
