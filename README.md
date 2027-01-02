@@ -369,12 +369,10 @@ feed) and reads `catalogs/sources/gtfs/schedule` from it. It is a plain HTTPS
 download, not a `git clone`: no git binary (Windows has none), and nothing
 unpacked but those manifests.
 
-The fetch is gentle — one archive request at a time, 2 s apart, four attempts
-with jittered backoff, `Retry-After` honoured — and a catalog on disk is
-revalidated after 30 days or on `-refresh` with a conditional GET, so an
-unchanged one costs a 304. A failed refresh keeps serving the copy on disk and
-is reported only when `-refresh` asked for it. `WHEREAMI_CATALOG_TARBALL`
-points at a mirror if codeload is unreachable.
+A catalog on disk is revalidated after 30 days or on `-refresh` with a
+conditional GET, so an unchanged one costs a 304, and a refresh that fails keeps
+serving the copy on disk. `WHEREAMI_CATALOG_TARBALL` points at a mirror if
+codeload is unreachable.
 
 One authority's feed is then downloaded and indexed into
 `transit/feeds/mdb-<id>/`: the publisher's URL first, the catalog's snapshot
