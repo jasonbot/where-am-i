@@ -265,6 +265,9 @@ func runTransitAgencies(args []string) error {
 		if a.NeedsKey {
 			fmt.Printf("             needs an API key: %s\n", a.AuthInfo)
 		}
+		if a.PortalPage != "" {
+			fmt.Printf("             own portal: %s\n", a.PortalPage)
+		}
 	}
 	if res.Note != "" {
 		fmt.Println(res.Note)
@@ -292,6 +295,9 @@ func runTransitFeed(args []string) error {
 	}
 	fmt.Printf("%s (%s)\n", res.Agency.Label, res.Agency.ID)
 	fmt.Printf("  feed %s\n", res.Agency.FeedURL)
+	if res.Agency.FeedNote != "" {
+		fmt.Printf("  note %s\n", res.Agency.FeedNote)
+	}
 	if res.Agency.FeedBytes > 0 {
 		fmt.Printf("  zip  %.1f MB  downloaded %s\n", float64(res.Agency.FeedBytes)/1e6, res.Agency.DownloadedAt)
 	}

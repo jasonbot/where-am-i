@@ -123,8 +123,16 @@ source archive on first agency search (no git binary needed; `WHEREAMI_CATALOG_T
 points it at a mirror), and one downloaded, indexed GTFS feed per authority under
 `feeds/mdb-<id>/`. It is not
 touched by `prune`. A feed re-downloads when its zip is a month old; if its
-calendar has run out, `transit_feed -refresh` gets a current one. AC Transit's
-live feed needs an API key in `WHEREAMI_GTFS_TOKEN`.
+calendar has run out, `transit_feed -refresh` gets a current one.
+
+A publisher whose feed is only on its own portal is handled in
+`internal/transit/portal.go`, as a synthetic entry keyed by catalog id — the
+table names, the portal's CKAN API, and the feed's bounding box, read off its
+own stops. AC Transit (`mdb-2455`) is the one so far: its tables are zipped
+locally and tried before the catalog's URLs, and the box lets a search place the
+agency with no download. No API key is involved, and the entry is never written
+into the catalog. A new one takes the portal's CKAN root, its dataset name, the
+tables a feed cannot be built without, and the box.
 
 The category taxonomy is one small file fetched on first category use. `prune`
 can evict it like anything else, and the next run fetches it again. Force it:

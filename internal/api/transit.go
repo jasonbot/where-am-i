@@ -28,9 +28,12 @@ type TransitAgency struct {
 	Official bool      `json:"official,omitempty"`
 	// NeedsKey is set when the feed can only be fetched with an API key; the
 	// key goes in WHEREAMI_GTFS_<auth_param> and auth_info says where to get one.
-	NeedsKey     bool     `json:"needs_key,omitempty"`
-	AuthParam    string   `json:"auth_param,omitempty"`
-	AuthInfo     string   `json:"auth_info,omitempty"`
+	NeedsKey  bool   `json:"needs_key,omitempty"`
+	AuthParam string `json:"auth_param,omitempty"`
+	AuthInfo  string `json:"auth_info,omitempty"`
+	// PortalPage is set when the publisher serves this feed itself, off the
+	// catalog, and the zip was assembled from it.
+	PortalPage   string   `json:"portal_page,omitempty"`
 	RealtimeURLs []string `json:"realtime_urls,omitempty"`
 
 	// Cached reports that the feed zip is on disk, Indexed that its stops and
@@ -46,9 +49,13 @@ type TransitAgency struct {
 	ServiceEnd   string `json:"service_end,omitempty"`
 	// Expired is set when the feed's calendar has run out, so its schedule
 	// answers nothing until the feed is refreshed.
-	Expired      bool   `json:"expired,omitempty"`
-	Timezone     string `json:"timezone,omitempty"`
-	FeedBytes    int64  `json:"feed_bytes,omitempty"`
+	Expired   bool   `json:"expired,omitempty"`
+	Timezone  string `json:"timezone,omitempty"`
+	FeedBytes int64  `json:"feed_bytes,omitempty"`
+	// FeedNote says anything surprising about where the zip came from, e.g. that
+	// it was assembled from the publisher's portal because the catalog's copy of
+	// the feed was stale or gone.
+	FeedNote     string `json:"feed_note,omitempty"`
 	DownloadedAt string `json:"downloaded_at,omitempty"`
 	BuiltAt      string `json:"built_at,omitempty"`
 }

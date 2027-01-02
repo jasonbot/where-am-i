@@ -78,6 +78,10 @@ func (s *Service) TransitAgencies(ctx context.Context, req api.TransitAgenciesRe
 	if err != nil {
 		return api.TransitAgenciesResult{}, err
 	}
+	// A portal feed whose catalog entry has gone still answers by its own
+	// bounding box and name, because that much is kept here. Nothing is
+	// downloaded: the box is enough to place the agency.
+	srcs = withSyntheticSources(srcs, all, q)
 	root, err := s.transitRoot()
 	if err != nil {
 		return api.TransitAgenciesResult{}, err
@@ -102,6 +106,54 @@ func (s *Service) TransitAgencies(ctx context.Context, req api.TransitAgenciesRe
 	return res, nil
 }
 
+// withSyntheticSources appends the portal entries the catalog does not list, when
+// they answer q. Their bounding box and name are kept in the source tree, so a
+// search still finds the authority without fetching anything.
+func withSyntheticSources(srcs, all []transit.Source, q transit.Query) []transit.Source {
+	known := make(map[string]bool, len(all))
+	for _, s := range all {
+		known[strings.ToLower(s.ID)] = true
+	}
+	out := srcs
+	for _, s := range transit.SyntheticSources() {
+		if known[strings.ToLower(s.ID)] {
+			continue
+		}
+		if syntheticMatches(s, q) {
+			out = append(out, s)
+		}
+	}
+	if q.Limit > 0 && len(out) > q.Limit {
+		out = out[:q.Limit]
+	}
+	return out
+}
+
+// syntheticMatches applies the same narrowing as the catalog's search, on the
+// one source it is given.
+func syntheticMatches(s transit.Source, q transit.Query) bool {
+	if q.Point != nil {
+		lon, lat := (*q.Point)[0], (*q.Point)[1]
+		if lon < s.BBox.XMin || lon > s.BBox.XMax || lat < s.BBox.YMin || lat > s.BBox.YMax {
+			return false
+		}
+	}
+	if q.BBox != nil {
+		b := *q.BBox
+		if b.XMax < s.BBox.XMin || b.XMin > s.BBox.XMax || b.YMax < s.BBox.YMin || b.YMin > s.BBox.YMax {
+			return false
+		}
+	}
+	if q.Text != "" {
+		want := strings.ToLower(strings.Join(strings.Fields(q.Text), " "))
+		hay := strings.ToLower(s.Provider + " " + s.Name + " " + s.Municipality)
+		if !strings.Contains(hay, want) {
+			return false
+		}
+	}
+	return true
+}
+
 // agencyView adds the cache state of one source.
 func (s *Service) agencyView(root string, src transit.Source) api.TransitAgency {
 	dir := transit.FeedDir(root, src.ID)
@@ -112,7 +164,15 @@ func (s *Service) agencyView(root string, src transit.Source) api.TransitAgency 
 		BBox:         []float64{src.BBox.XMin, src.BBox.YMin, src.BBox.XMax, src.BBox.YMax},
 		FeedURL:      src.FeedURL(), License: src.License, Status: src.Status,
 		Official: src.Official, NeedsKey: src.NeedsKey(), AuthParam: src.AuthParam,
-		AuthInfo: src.AuthInfo, FeedDir: dir,
+		AuthInfo: src.AuthInfo, FeedDir: dir, PortalPage: src.PortalPage,
+	}
+	if a.PortalPage == "" {
+		a.PortalPage = transit.PortalPageFor(src.ID)
+	}
+	// The portal needs no key, so a source fetched from there does not need one
+	// either, whatever the catalog says about the publisher's own URL.
+	if a.PortalPage != "" {
+		a.NeedsKey, a.AuthParam, a.AuthInfo = false, "", ""
 	}
 	if len(src.RealtimeURLs) > 0 {
 		a.RealtimeURLs = src.RealtimeURLs
@@ -128,6 +188,7 @@ func (s *Service) agencyView(root string, src transit.Source) api.TransitAgency 
 			// the catalog names first.
 			a.FeedURL = meta.FeedURL
 		}
+		a.FeedNote = meta.Note
 		a.Timezone = meta.Timezone
 		a.FeedBytes = meta.ZipBytes
 		a.ServiceStart = ymdText(meta.ServiceStart)
@@ -182,6 +243,11 @@ func (s *Service) resolveAgency(ctx context.Context, ref string) (transit.Source
 		return transit.Source{}, nil, err
 	}
 	if src, err := cat.Get(ref); err == nil {
+		return src, cat, nil
+	}
+	// A feed the catalog no longer lists, but that is published on its own
+	// portal, is still resolvable by id.
+	if src, ok := transit.SyntheticSource(ref); ok {
 		return src, cat, nil
 	}
 	hits, err := cat.Find(transit.Query{Text: ref, Limit: 5})

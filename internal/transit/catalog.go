@@ -54,6 +54,11 @@ type Source struct {
 	Status       string   `json:"status,omitempty"`
 	Official     bool     `json:"official,omitempty"`
 	RealtimeURLs []string `json:"realtime_urls,omitempty"`
+	// PortalPage is where the publisher serves the feed itself, for the sources
+	// that are not in the catalog at all (see portalFeeds). It is not a download
+	// URL: the tables behind it are assembled into a zip when the feed is asked
+	// for.
+	PortalPage string `json:"portal_page,omitempty"`
 	// Manifest is the path of the JSON file this came from.
 	Manifest string `json:"manifest,omitempty"`
 }

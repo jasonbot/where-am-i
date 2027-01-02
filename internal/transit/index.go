@@ -82,11 +82,15 @@ const (
 
 // Meta is the feed's identity and the counts of what was indexed.
 type Meta struct {
-	SourceID   string    `json:"source_id"`
-	Provider   string    `json:"provider"`
-	Name       string    `json:"name,omitempty"`
-	FeedURL    string    `json:"feed_url"`
-	License    string    `json:"license,omitempty"`
+	SourceID string `json:"source_id"`
+	Provider string `json:"provider"`
+	Name     string `json:"name,omitempty"`
+	FeedURL  string `json:"feed_url"`
+	License  string `json:"license,omitempty"`
+	// Note says anything surprising about where the zip came from, e.g. that it
+	// was assembled from the publisher's own portal because the catalog's
+	// snapshot of the feed was stale or gone.
+	Note       string    `json:"note,omitempty"`
 	Downloaded time.Time `json:"downloaded"`
 	BuiltAt    time.Time `json:"built_at"`
 	ZipBytes   int64     `json:"zip_bytes"`
@@ -169,23 +173,12 @@ func Fetch(ctx context.Context, src Source, dir string, refresh bool, maxAge tim
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return false, err
 	}
-	urls := feedURLs(src)
-	if len(urls) == 0 {
-		if src.NeedsKey() {
-			return false, fmt.Errorf("%w: transit source %s serves its feed only with an API key: set WHEREAMI_GTFS_%s (get one at %s)",
-				ErrNotFound, src.ID, strings.ToUpper(src.AuthParam), src.AuthInfo)
-		}
-		return false, fmt.Errorf("%w: transit source %s has no feed URL", ErrNotFound, src.ID)
+	if _, err := fetchInto(ctx, src, path, nil); err != nil {
+		return false, err
 	}
-	var lastErr error
-	for _, u := range urls {
-		if lastErr = download(ctx, u, path); lastErr == nil {
-			// A new zip invalidates the index; Build reads the zip's mtime.
-			os.Remove(filepath.Join(dir, fileMeta))
-			return true, nil
-		}
-	}
-	return false, lastErr
+	// A new zip invalidates the index; Build reads the zip's mtime.
+	os.Remove(filepath.Join(dir, fileMeta))
+	return true, nil
 }
 
 // EnsureFeed fetches the feed zip if it is missing or stale and builds its
@@ -214,30 +207,85 @@ func EnsureFeed(ctx context.Context, src Source, dir string, refresh, rebuild bo
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Meta{}, false, err
 	}
+	var meta Meta
 	path := filepath.Join(dir, fileZip)
-	var lastErr error
-	for _, u := range feedURLs(src) {
-		if err := download(ctx, u, path); err != nil {
-			lastErr = err
-			continue
-		}
+	feedURL, err := fetchInto(ctx, src, path, func() error {
 		os.Remove(filepath.Join(dir, fileMeta))
-		meta, err := Build(dir, true)
+		m, err := Build(dir, true)
 		if err != nil {
-			lastErr = err
-			continue
+			return err
 		}
-		meta.SourceID, meta.Provider, meta.Name = src.ID, src.Provider, src.Name
-		meta.FeedURL, meta.License = u, src.License
-		if err := writeJSON(filepath.Join(dir, fileMeta), meta); err != nil {
-			return Meta{}, true, err
+		meta = m
+		return nil
+	})
+	if err != nil {
+		return Meta{}, false, err
+	}
+	meta.SourceID, meta.Provider, meta.Name = src.ID, src.Provider, src.Name
+	meta.FeedURL, meta.License = feedURL, src.License
+	if p, ok := portalFeeds[src.ID]; ok && feedURL == p.apiURL() {
+		meta.Note = p.note()
+	}
+	if err := writeJSON(filepath.Join(dir, fileMeta), meta); err != nil {
+		return Meta{}, true, err
+	}
+	return meta, true, nil
+}
+
+// attempt is one way to get a source's GTFS zip: a URL to download it from, or
+// a portal to assemble one out of.
+type attempt struct {
+	url string
+	get func(ctx context.Context, path string) error
+}
+
+// attempts lists every way to get src's feed, best first. A portal comes before
+// the catalog's URLs because there the publisher serves the current release
+// itself, loose and unkeyed, while the catalog's copy of it is a snapshot.
+func attempts(src Source) []attempt {
+	var out []attempt
+	if p, ok := portalFeeds[src.ID]; ok {
+		p := p
+		out = append(out, attempt{url: p.apiURL(), get: func(ctx context.Context, path string) error {
+			_, err := downloadPortal(ctx, p, path)
+			return err
+		}})
+	}
+	for _, u := range feedURLs(src) {
+		u := u
+		out = append(out, attempt{url: u, get: func(ctx context.Context, path string) error {
+			return download(ctx, u, path)
+		}})
+	}
+	return out
+}
+
+// fetchInto writes src's GTFS zip at path from the first source that yields
+// something check accepts, and returns the URL it came from. check runs after
+// each download and its error moves the search on to the next source, which
+// makes a URL that has rotted and a zip that will not parse the same kind of
+// failure.
+func fetchInto(ctx context.Context, src Source, path string, check func() error) (string, error) {
+	all := attempts(src)
+	if len(all) == 0 {
+		if src.NeedsKey() {
+			return "", fmt.Errorf("%w: transit source %s serves its feed only with an API key: set WHEREAMI_GTFS_%s (get one at %s)",
+				ErrNotFound, src.ID, strings.ToUpper(src.AuthParam), src.AuthInfo)
 		}
-		return meta, true, nil
+		return "", fmt.Errorf("%w: transit source %s has no feed URL", ErrNotFound, src.ID)
 	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("%w: transit source %s has no usable feed URL", ErrNotFound, src.ID)
+	var lastErr error
+	for _, a := range all {
+		err := a.get(ctx, path)
+		if err == nil && check != nil {
+			err = check()
+		}
+		if err == nil {
+			return a.url, nil
+		}
+		lastErr = err
 	}
-	return Meta{}, false, lastErr
+	return "", lastErr
 }
 
 // download writes one URL to path, atomically.

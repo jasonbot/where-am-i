@@ -387,12 +387,18 @@ fallback for publisher URLs that have rotted. A feed is re-downloaded when it is
 a month old, and the index is rebuilt only when the zip changes, so the second
 query on an authority is a seek, not a scan.
 
-AC Transit publishes its live feed only with an API key. Put one in
-`WHEREAMI_GTFS_TOKEN` (the manifest's `api_key_parameter_name` is `token`) and
-`transit feed -agency mdb-2455` will use it; without one the deprecated
-`mdb-1244` snapshot is all there is, and its calendar ran out in 2024. Realtime
-feeds are listed per agency but not read yet: these answers are the published
-schedule.
+A publisher whose real feed is a portal rather than a zip is a special case
+kept in the source, not in the catalog: AC Transit's publisher copy is a stale
+snapshot, but its open-data portal publishes the current feed as separate CKAN
+tables. For `mdb-2455` those tables are listed, downloaded and zipped into
+`feed.zip` — no API key, no `WHEREAMI_GTFS_TOKEN` — and the portal is tried
+first, the catalog's URLs after it. Such an entry also carries the feed's
+bounding box, so `transit agencies` finds the authority by point or by name
+without downloading anything: the feed itself is pulled only when its stops or
+its schedule are asked for. `transit agencies -q 'AC Transit'` names the
+portal it used, and a feed assembled that way says so in its `feed_note`.
+Realtime feeds are listed per agency but not read yet: these answers are the
+published schedule.
 
 ### Region caches and benchmarks
 
