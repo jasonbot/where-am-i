@@ -147,6 +147,7 @@ func readJSONFile(path string, v any) error {
 
 // Location is the feed's timezone, which every time in it is read in.
 func (f *Feed) Location() *time.Location { return f.loc }
+
 // agencyName is how a leg names the operator it rides: the feed's own name
 // where the GTFS agency.txt gave one, else the catalog's provider name. Plenty
 // of feeds carry no name at all, so this is not always distinct between two
@@ -157,7 +158,6 @@ func (f *Feed) agencyName() string {
 	}
 	return f.Meta.Provider
 }
-
 
 // StopIndex returns a stop's position in the stop table.
 func (f *Feed) StopIndex(id string) (int, bool) {
