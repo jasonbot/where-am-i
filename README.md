@@ -35,6 +35,11 @@ Point queries read Overture's PMTiles archives. Area and bulk queries read
 GeoParquet. Everything downloaded is cached on disk, so a second run over the
 same ground costs nothing. See [Where the cache lives](#where-the-cache-lives).
 
+Transit answers read a second source: the
+[Mobility Database](https://mobilitydatabase.org) catalog of GTFS feeds, and the
+feeds themselves from each publisher, AC Transit's out of its open-data portal.
+They land in `$WHEREAMI_CACHE/transit`; [Transit](#transit) has the rest.
+
 `./whereami warm` pulls a box ahead of time. `./whereami prune` keeps the cache
 under a size limit. Both are described below.
 
@@ -254,9 +259,8 @@ category, the area, and the density. REST `POST /v1/stats`, MCP `poi_stats`.
 
 ### Transit
 
-Overture says where a place is. The transit verbs say what leaves it. They read
-a second data source: the [Mobility Database](https://mobilitydatabase.org)
-catalog of GTFS feeds, and the GTFS feeds themselves.
+Overture says where a place is; the transit verbs say what leaves it. They read
+the GTFS feeds in the [Mobility Database](https://mobilitydatabase.org) catalog.
 
 ```sh
 $ ./whereami transit agencies -lat 34.05 -lon -118.25
@@ -297,9 +301,8 @@ is one-way.
 `departures` takes a stop id and a moment (`-at`, RFC 3339, default now) and
 lists the scheduled calls from then on, soonest first, with the minutes away.
 `-mode arrivals` lists what sets down there instead, and `-mode all` both. Every
-event carries `pickup` and `dropoff`, because a stop is often one or the other:
-a drop-off-only call is not a departure and must not be offered as one. Times
-past 24:00 belong to the previous service date, as GTFS means them to.
+event carries `pickup` and `dropoff`: a drop-off-only call is not a departure.
+Times past 24:00 belong to the previous service date, as GTFS means them to.
 
 `route` plans a journey on the published schedule: it searches forward from a
 departure moment over the feeds that cover both ends, then measures the walking
@@ -312,13 +315,13 @@ Los Angeles County Metropolitan Transportation Authority (LA Metro) Rail: Tue 20
   66 min, 1 ride, 0 transfers, 852 m on foot
   08:00  walk origin                       -> Historic Broadway Station      5 min    242 m
   08:05  Metro E Line Historic Broadway Station (… -> Downtown Santa Monica Stati…  50 min 20 stops tram
-  08:55  walk Downtown Santa Monica Stati… -> 5th / Colorado                 1 min     75 m
-  08:56  walk 5th / Colorado               -> destination                   10 min    536 m
+  08:55  walk Downtown Santa Monica Stati… -> destination                   11 min    611 m
 ```
 
-The lines name the operators actually ridden, then each leg: departures, boardings
-and alightings with stop ids, the minutes aboard, the stops passed, and the mode.
-Walk legs carry a distance; ride legs carry the route and its headsign.
+The header names the operators ridden. Each leg gives its times, its stop ids,
+the minutes aboard, the stops passed and the mode, plus a distance on a walk and
+the route and headsign on a ride. Two walks in a row are one leg, and a footpath
+from a stop to itself is part of the change, not a leg.
 
 | flag | what it does |
 |---|---|
@@ -332,36 +335,29 @@ Walk legs carry a distance; ride legs carry the route and its headsign.
 | `-window-minutes` | how far ahead to search, default 240 |
 | `-no-walk-graph` | keep the walking legs crow-flies instead of measuring them on streets |
 
-A journey is a walk to a stop, a sequence of vehicles, a walk at the other end,
-and any changes between them. The search is depart-after, so later vehicles are
-found by moving `-start`; there is no arrival-time search.
+A journey is a walk to a stop, a sequence of vehicles with any changes between
+them, and a walk at the other end. The search is depart-after, so a later
+vehicle is found by moving `-start`; there is no arrival-time search.
 
 The stops a journey can board at are the ones inside a walking isochrone of
-each end: ten minutes on the street network, at the assumed pace, which is why a
-station across a river with one bridge is priced for the bridge rather than for
-the straight line through the water. The walk graph is patchy data, so the walk
-to a stop is measured from whichever node of it reaches the stop soonest, and
-from whichever node is nearest the rider: a plaza beside two pieces of network
-that do not join is not a place to be stranded. When the isochrone reaches no stop at all —
-a position behind a wall, or no road data behind the service — the search falls
-back to the crow-flies `-access-m` range, so the answer it has always given still
-stands. `access_walk` in the JSON says which of the two found the stops.
+each end: ten minutes on the street network at the assumed pace, else the
+crow-flies `-access-m` range when that isochrone reaches no stop at all, a
+position behind a wall or no road data behind the service. A stop is walked to
+from the nearest graph node the rider can reach, and counted reachable by the
+node that gets there soonest. `access_walk` in the JSON says which of the two
+ranges found the stops.
 
-The walking legs at the two ends are measured on the street network when the
-graph is at hand, and fall back to crow-flies when it is not — the transit-only
-verbs at a cold cache, an area with no road data, or a graph answer that
-disagrees with the straight line in either direction, which means the ends
-snapped somewhere else. Distances on a leg and `walk_legs` in the JSON say
-which it is. Changes between vehicles keep the index's stop-to-stop footpath
-length: those are short and already measured.
+Those end walks are measured on the street network when the graph is at hand,
+and fall back to crow-flies when it is not: a cold cache, an area with no road
+data, or a graph answer that disagrees with the straight line either way, which
+means an end snapped somewhere else. `walk_legs` in the JSON says which.
+Changes between vehicles keep the index's stop-to-stop footpath length.
 
 With no `-agency` the candidate feeds must cover both ends, so a journey that
-ends beyond a bus network's box needs `-access-m` and the right feed named, or
-another destination. When nothing beats walking and the walk is 4 km or less,
-the answer is the walk itself, with a note saying so. A longer walk is no
-itinerary at all: `route` then answers `found: false` with no legs, and the CLI
-prints `no route: …` and exits non-zero, because a four-hour hike is not a
-commute.
+ends beyond a bus network's box needs `-agency` and `-access-m` named, or another
+destination. A walk alone is the answer when it is 4 km or less, with a note
+saying so; a longer one is `found: false` with no legs, and the CLI prints
+`no route: …` and exits non-zero.
 
 `feed` downloads one authority's feed and builds its index deliberately, which
 `stops`, `departures` and `route` otherwise do on first use.
@@ -369,35 +365,31 @@ commute.
 The first transit call downloads the source archive of
 [MobilityData/mobility-database-catalogs](https://github.com/MobilityData/mobility-database-catalogs)
 into `$WHEREAMI_CACHE/transit` (~0.5 MB gzipped, 2650 JSON manifests, one per
-feed) and reads the manifests in `catalogs/sources/gtfs/schedule`. It is a
-plain HTTPS download, not a `git clone`, so no git binary is needed — Windows
-has none — and nothing in the repository but those manifests is unpacked.
+feed) and reads `catalogs/sources/gtfs/schedule` from it. It is a plain HTTPS
+download, not a `git clone`: no git binary (Windows has none), and nothing
+unpacked but those manifests.
 
-GitHub is a busy shared service, so the fetch is deliberately gentle: one
-archive request per process at a time, at least 2 s between requests, and up to
-four attempts with jittered exponential backoff, honouring `Retry-After`. A
-catalog on disk is revalidated after 30 days or on `-refresh` with a conditional
-GET, so an unchanged one costs a 304 and no body. A refresh that fails never
-costs an answer: the copy on disk keeps serving, and the failure is reported only
-when the refresh was asked for outright. Set `WHEREAMI_CATALOG_TARBALL` to
-point at a mirror if codeload is unreachable. One authority's feed is then
-downloaded and indexed into `transit/feeds/mdb-<id>/`: a publisher URL first
-because the catalog's snapshot trails it by weeks, and the snapshot as a
-fallback for publisher URLs that have rotted. A feed is re-downloaded when it is
-a month old, and the index is rebuilt only when the zip changes, so the second
-query on an authority is a seek, not a scan.
+The fetch is gentle — one archive request at a time, 2 s apart, four attempts
+with jittered backoff, `Retry-After` honoured — and a catalog on disk is
+revalidated after 30 days or on `-refresh` with a conditional GET, so an
+unchanged one costs a 304. A failed refresh keeps serving the copy on disk and
+is reported only when `-refresh` asked for it. `WHEREAMI_CATALOG_TARBALL`
+points at a mirror if codeload is unreachable.
 
-A publisher whose real feed is a portal rather than a zip is a special case
-kept in the source, not in the catalog: AC Transit's publisher copy is a stale
-snapshot, but its open-data portal publishes the current feed as separate CKAN
-tables. For `mdb-2455` those tables are listed, downloaded and zipped into
-`feed.zip` — no API key, no `WHEREAMI_GTFS_TOKEN` — and the portal is tried
-first, the catalog's URLs after it. Such an entry also carries the feed's
-bounding box, so `transit agencies` finds the authority by point or by name
-without downloading anything: the feed itself is pulled only when its stops or
-its schedule are asked for. `transit agencies -q 'AC Transit'` names the
-portal it used, and a feed assembled that way says so in its `feed_note`.
-Realtime feeds are listed per agency but not read yet: these answers are the
+One authority's feed is then downloaded and indexed into
+`transit/feeds/mdb-<id>/`: the publisher's URL first, the catalog's snapshot
+after it for a publisher URL that has rotted. A feed re-downloads when its zip
+is a month old, and the index rebuilds only when the zip changes.
+
+AC Transit (`mdb-2455`) is a publisher whose feed is a portal rather than a zip,
+and that entry lives in the source, not in the catalog: its publisher copy is a
+stale snapshot, while its open-data portal publishes the current feed as
+separate CKAN tables. Those tables are listed, downloaded and zipped into
+`feed.zip`, with no API key, and the portal is tried before the catalog's URLs.
+The entry also carries the feed's bounding box, so `agencies` places the
+authority by point or name with nothing downloaded, and the feed is pulled only
+when its stops or its schedule are asked for. `feed_note` says a feed came that
+way. Realtime feeds are listed per agency but not read: these answers are the
 published schedule.
 
 ### Region caches and benchmarks
