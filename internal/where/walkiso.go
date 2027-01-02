@@ -22,6 +22,15 @@ const joinM = 150.0
 // joinNodes bounds how many ways onto the network one point may use.
 const joinNodes = 8
 
+// minJoinComponent is how many nodes a component needs before a point may join
+// it: the same threshold Graph.NearestUsable snaps a route to. A pier deck or a
+// scrap beside a gate is a small island of footway that the street network does
+// not touch, and a rider standing on one is not on the streets yet. Should every
+// node inside joinM be on such a scrap — a genuinely short network, a box loaded
+// too tight to hold more — the nearest nodes are used anyway, so this can only
+// take away a way onto the network that went nowhere.
+const minJoinComponent = 20
+
 // WalkIsochrone prices walking on the street network: given a point and the
 // stops around it, it says how long the walk to each takes. That is the access
 // and egress half of a transit journey — transit.WalkProvider is the interface
@@ -112,14 +121,31 @@ func walkTimesFrom(g *Graph, idx *nodeIndex, lon, lat, maxSecs, speed float64, s
 		out[i].Secs = -1
 	}
 	// Ways onto the network: the nearest nodes, each charged for the walk from
-	// the point to it.
-	var src []walkSource
-	for _, c := range idx.within(lon, lat, joinM, joinNodes) {
+	// the point to it. A node on a scrap the streets do not reach — the deck of
+	// a pier, a footway behind a gate — is not a way in, so it only counts when
+	// nothing larger is in reach: joining there would answer "no stop within
+	// reach" from somewhere a few steps off a whole street. The scrap can be the
+	// nearest thing to the rider and the street a block off, so the count of ways
+	// in is spent after the scraps are dropped, not before.
+	comps := g.EnsureComponents()
+	var src, all []walkSource
+	for _, c := range idx.within(lon, lat, joinM, 0) {
 		secs := c.dist / speed
 		if secs > maxSecs {
 			continue
 		}
-		src = append(src, walkSource{node: c.node, secs: secs, metres: c.dist})
+		w := walkSource{node: c.node, secs: secs, metres: c.dist}
+		if comps.size[comps.id[c.node]] >= minJoinComponent {
+			src = append(src, w)
+		} else {
+			all = append(all, w)
+		}
+	}
+	if len(src) == 0 {
+		src = all
+	}
+	if len(src) > joinNodes {
+		src = src[:joinNodes]
 	}
 	if len(src) == 0 {
 		return out

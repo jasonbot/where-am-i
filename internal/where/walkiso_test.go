@@ -1,6 +1,7 @@
 package where
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -79,6 +80,82 @@ func TestWalkTimesFromJoinsOnEveryNearbyNode(t *testing.T) {
 	}
 	if got[0].Metres < 40 || got[0].Metres > 60 {
 		t.Fatalf("metres to the stub's end = %.0f, want about 46", got[0].Metres)
+	}
+}
+
+// pierNet is a 370 m street running east with a 3x3 scrap of footway 50 m south
+// of it that joins nothing: a pier deck, or the paving behind a gate. The scrap
+// is nearer to the point in the test than any node on the street, and it is
+// small enough that it is not a network a walk can set out from.
+func pierNet() Network {
+	conn := map[string][2]float64{}
+	var segs []Segment
+	for i := 0; i < 25; i++ {
+		id := fmt.Sprintf("s%d", i)
+		conn[id] = [2]float64{-122.7000 + float64(i)*0.0002, 45.52000}
+		if i > 0 {
+			segs = append(segs, Segment{
+				ID:       fmt.Sprintf("ss%d", i),
+				Class:    "footway",
+				Connects: []string{fmt.Sprintf("s%d", i-1), id},
+				Line:     [][2]float64{conn[fmt.Sprintf("s%d", i-1)], conn[id]},
+			})
+		}
+	}
+	for dy := 0; dy < 3; dy++ {
+		for dx := 0; dx < 3; dx++ {
+			id := fmt.Sprintf("d%d%d", dx, dy)
+			conn[id] = [2]float64{-122.7000 + float64(dx)*0.0001, 45.51955 + float64(dy)*0.00005}
+		}
+	}
+	for dy := 0; dy < 3; dy++ {
+		for dx := 0; dx < 3; dx++ {
+			here := fmt.Sprintf("d%d%d", dx, dy)
+			if dx < 2 {
+				next := fmt.Sprintf("d%d%d", dx+1, dy)
+				segs = append(segs, Segment{ID: "dx" + here, Class: "footway",
+					Connects: []string{here, next}, Line: [][2]float64{conn[here], conn[next]}})
+			}
+			if dy < 2 {
+				next := fmt.Sprintf("d%d%d", dx, dy+1)
+				segs = append(segs, Segment{ID: "dy" + here, Class: "footway",
+					Connects: []string{here, next}, Line: [][2]float64{conn[here], conn[next]}})
+			}
+		}
+	}
+	return Network{Connectors: conn, Segments: segs}
+}
+
+// TestWalkTimesFromSkipsScrapsTheStreetsDoNotReach: standing on the deck of a
+// pier, every node within arm's reach is on a scrap that joins nothing, and the
+// street is 50 m off. Joining there and stopping answers "no stop in reach" for
+// a rider who is one crossing away from the whole city, so the nearest nodes on
+// a network a walk can actually set out on are the ways onto the graph.
+func TestWalkTimesFromSkipsScrapsTheStreetsDoNotReach(t *testing.T) {
+	g, _ := BuildGraph(pierNet(), ModeWalk)
+	// The point stands on the scrap, and the eight nearest nodes are all on it.
+	lon, lat := -122.70000, 45.51955
+	idx := newNodeIndex(g.XY)
+	comps := g.EnsureComponents()
+	near := idx.within(lon, lat, joinM, joinNodes)
+	if len(near) != joinNodes {
+		t.Fatalf("%d nodes within %.0f m, want the scrap's %d", len(near), joinM, joinNodes)
+	}
+	for _, c := range near {
+		if comps.size[comps.id[c.node]] >= minJoinComponent {
+			t.Fatalf("node %d is %.0f m away on a component of %d: the scrap has to be nearer than the street",
+				c.node, c.dist, comps.size[comps.id[c.node]])
+		}
+	}
+	stops := []transit.WalkStop{{Lon: -122.7000 + 24*0.0002, Lat: 45.52000}} // the far end of the street
+	got := walkTimesOn(g, lon, lat, 600, walkModeMPS, stops)
+	if got[0].Secs <= 0 {
+		t.Fatalf("the stop on the street is unreachable from the scrap: %+v", got[0])
+	}
+	// 50 m from the scrap up to the street, then 375 m along it, less the shortcut
+	// the search may take from a way onto the graph nearer the stop.
+	if got[0].Metres < 350 || got[0].Metres > 430 {
+		t.Fatalf("metres to the stop = %.0f, want about 425", got[0].Metres)
 	}
 }
 
