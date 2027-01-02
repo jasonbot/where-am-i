@@ -974,6 +974,7 @@ done:
 			Metres:     round1(egress.m),
 		})
 	}
+	legs = coalesceWalks(legs)
 	out := &Journey{
 		Legs: legs, Found: true, Rounds: rounds,
 		Start:  legs[0].Start,
@@ -993,6 +994,37 @@ done:
 	}
 	out.EgressMetres = legs[len(legs)-1].Metres
 	return out, nil
+}
+
+// coalesceWalks folds consecutive walk legs into one and drops a walk that
+// covers no ground between a stop and itself. A street path through an entrance
+// and the walk on from it are one stretch on foot; so are the walks either side
+// of a change, and a platform footpath is part of the change rather than a leg.
+// The merged leg keeps the first leg's start and names, the last leg's
+// destination, and the sum of the distances.
+func coalesceWalks(legs []Leg) []Leg {
+	out := make([]Leg, 0, len(legs))
+	for _, leg := range legs {
+		if leg.Kind != LegWalk {
+			out = append(out, leg)
+			continue
+		}
+		// Nothing walked between one stop and the same one: the index calls it
+		// a footpath, and the rider calls it standing still.
+		if leg.Metres == 0 && leg.FromStopID == leg.ToStopID && leg.FromName == leg.ToName {
+			continue
+		}
+		if n := len(out); n > 0 && out[n-1].Kind == LegWalk {
+			prev := &out[n-1]
+			prev.To, prev.ToName, prev.ToStopID = leg.To, leg.ToName, leg.ToStopID
+			prev.Arrive = leg.Arrive
+			prev.Seconds = int(leg.Arrive.Sub(prev.Start).Seconds())
+			prev.Metres = round1(prev.Metres + leg.Metres)
+			continue
+		}
+		out = append(out, leg)
+	}
+	return out
 }
 
 // walkOnly is the answer when there is no itinerary: the walk, and why.

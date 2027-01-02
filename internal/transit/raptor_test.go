@@ -535,3 +535,65 @@ func TestNetworkBusAndRail(t *testing.T) {
 		t.Fatalf("cross-feed walk = %.0f m, want about 280", walk.Metres)
 	}
 }
+
+// TestCoalesceWalks: two walks in a row are one stretch on foot, keeping the
+// first leg's start and the last one's destination, and a footpath from a stop
+// to itself is not a leg at all.
+func TestCoalesceWalks(t *testing.T) {
+	start := at(t, "2027-01-05T08:00:00-08:00")
+	legs := []Leg{
+		{Kind: LegWalk, FromName: "origin", ToName: "B3 Market & Fremont entrance", ToStopID: "B3",
+			Start: start, Arrive: start.Add(5 * time.Minute), Seconds: 300, Metres: 242},
+		{Kind: LegWalk, FromName: "B3 Market & Fremont entrance", ToName: "destination", FromStopID: "B3",
+			Start: start.Add(5 * time.Minute), Arrive: start.Add(11 * time.Minute), Seconds: 360, Metres: 536},
+		{Kind: LegRide, FromName: "Fremont", ToName: "Eastmont TC", Start: start.Add(12 * time.Minute),
+			Arrive: start.Add(30 * time.Minute), Seconds: 1080},
+		{Kind: LegWalk, FromName: "Eastmont TC", ToName: "Eastmont TC", FromStopID: "E1", ToStopID: "E1",
+			Start: start.Add(30 * time.Minute), Arrive: start.Add(31 * time.Minute), Seconds: 60},
+	}
+
+	got := coalesceWalks(legs)
+	if len(got) != 2 {
+		t.Fatalf("legs = %d, want 2: %+v", len(got), got)
+	}
+	if got[0].Kind != LegWalk || got[1].Kind != LegRide {
+		t.Fatalf("kinds = %q then %q", got[0].Kind, got[1].Kind)
+	}
+	walk := got[0]
+	if walk.FromName != "origin" || walk.ToName != "destination" {
+		t.Fatalf("walk runs %q -> %q", walk.FromName, walk.ToName)
+	}
+	if walk.Metres != 778 {
+		t.Fatalf("walk = %.1f m, want 778", walk.Metres)
+	}
+	if walk.Seconds != 660 || !walk.Arrive.Equal(start.Add(11*time.Minute)) {
+		t.Fatalf("walk = %ds, arriving %s", walk.Seconds, walk.Arrive)
+	}
+}
+
+// TestPlanLegsNeverWalkTwiceInARow is the same rule at the journey's own scale:
+// whatever the search finds, no two legs walk back to back and no walk covers
+// nothing.
+func TestPlanLegsNeverWalkTwiceInARow(t *testing.T) {
+	f := routeFixture(t)
+	for _, q := range []RouteQuery{
+		{From: [2]float64{-118.3000, 34.0500}, To: [2]float64{-118.2600, 34.0800}, Start: at(t, "2026-03-02T07:55:00-08:00"), MaxTransfers: 2},
+		{From: [2]float64{-118.3000, 34.0500}, To: [2]float64{-118.2895, 34.0500}, Start: at(t, "2026-03-02T08:21:00-08:00"), MaxTransfers: 2},
+	} {
+		j, err := f.Plan(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, leg := range j.Legs {
+			if leg.Kind != LegWalk {
+				continue
+			}
+			if i > 0 && j.Legs[i-1].Kind == LegWalk {
+				t.Fatalf("%v: legs %d and %d both walk", q.To, i-1, i)
+			}
+			if leg.Metres == 0 && leg.FromStopID == leg.ToStopID && leg.FromName == leg.ToName {
+				t.Fatalf("%v: leg %d walks from %s to itself", q.To, i, leg.FromName)
+			}
+		}
+	}
+}
