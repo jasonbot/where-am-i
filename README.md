@@ -173,7 +173,7 @@ Oakland, California first. Each hit has `population` in its components. REST
 
 ```sh
 $ ./whereami analyze -lat 37.738478 -lon -122.144079 -buffer 500
-buffer: 780361 m2 (0.7804 km2)  3137 m perimeter/length  33 vertices  within 2.50 m of a true circle
+buffer: 780361 m2 (0.7804 km2)  3137 m perimeter/length  33 vertices  geodesic buffer  within 2.50 m of a true circle
 $ ./whereami analyze -op intersect -buffer 800 -b box.geojson -lat 37.738478 -lon -122.144079
 intersect: 967806 m2 (0.9678 km2)  3891 m perimeter/length
 ```
@@ -182,9 +182,17 @@ Operations: `buffer`, `buffer_geodesic`, `intersect`, `union`, `difference`,
 `simplify`, `measure`. Input is GeoJSON, a ref, or an Overture id, and the same
 holds for the second shape.
 
-Areas and lengths are computed on a flat approximation around the shape, which
-is right at city scale. `buffer_geodesic` puts a point buffer on the sphere and
-reports the spherical area next to the flat one. Buffer vertex counts follow a
+Everything is measured on the WGS84 ellipsoid, and every shape is built there
+too. A perimeter is the sum of its segments' geodesic lengths. An area is the
+surface integral of the ellipsoid's area element over the polygon, summed along
+the ring with no projection in the way — exact for edges straight in longitude
+and latitude, which is what GeoJSON says an edge is, and, for a buffer, the
+area the arcs enclose (Karney 2011, *Algorithms for geodesics*, §6).
+
+`buffer` is geodesic: a point buffers to a ring of true geodesic destinations,
+and a line or an area to a union of geodesic stadiums, one per piece of every
+edge, so 500 m is 500 m in every direction at any latitude. `buffer_geodesic`
+is the same operation under its old name. Buffer vertex counts follow a
 tolerance: `-tolerance`, default 0.5% of the radius.
 
 REST `POST /v1/geometry`, MCP `geometry_op`.
@@ -500,9 +508,11 @@ Errors are returned as `isError` results, not protocol errors.
 
 ## Limits
 
-- Areas and lengths use a flat approximation. They are close at city scale and
-  wrong across a continent. `buffer_geodesic` measures point buffers on the
-  round Earth.
+- Areas, lengths, buffers and simplification are on the WGS84 ellipsoid.
+  Intersect, union and difference cross the lon/lat polylines directly, which is
+  exact — (lon, lat) maps one-to-one onto the surface, so the set of crossing
+  points is the same set as on the ellipsoid — but the shapes they hand back have
+  edges straight in lon/lat, because that is what GeoJSON means by a polygon.
 - A self-intersecting polygon is rejected, not repaired, so bad input fails
   loudly.
 - Isochrone shapes are convex hulls, so they fill in bays and other inlets.

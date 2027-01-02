@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/jasonbot/where-am-i/internal/geo"
 	"github.com/jasonbot/where-am-i/internal/geom"
 )
 
@@ -116,9 +117,11 @@ func (s *Service) ReachableArea(lon, lat, seconds float64, mode Mode, partsDir s
 		speed = 100 / 3.6
 	}
 	reach := seconds * speed
-	radiusDeg := reach/111320*1.15 + 0.002
-	r := s.NewRouter(RouterOptions{Mode: mode, PartsDir: partsDir, Workers: workers, LoadRadius: radiusDeg})
-	if _, err := r.Load(boxAround(lon, lat, radiusDeg)); err != nil {
+	// Load the ground the budget could reach at the fastest speed, plus a
+	// margin: the geodesic circle's own box, not a square in degrees.
+	loadM := reach*1.15 + 250
+	r := s.NewRouter(RouterOptions{Mode: mode, PartsDir: partsDir, Workers: workers, LoadRadiusM: loadM})
+	if _, err := r.Load(geo.Around(lon, lat, loadM)); err != nil {
 		return Isochrone{}, err
 	}
 	nodes, _ := r.g.NearestUsable(lon, lat, 1, 20)

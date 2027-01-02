@@ -87,12 +87,12 @@ func (w WalkIsochrone) WalkTimes(lon, lat float64, maxSecs float64, stops []tran
 	// Load the ground the isochrone could cover: the budget at the rider's pace
 	// as the crow flies, which is the most a shorter street path can reach.
 	reach := maxSecs * speed
-	radiusDeg := reach/111320*1.15 + 0.002
+	loadM := reach*1.15 + 250
 	r := s.NewRouter(RouterOptions{
 		Mode: ModeWalk, PartsDir: parts, Workers: w.Workers,
-		LoadRadius: radiusDeg, WalkSpeed: speed,
+		LoadRadiusM: loadM, WalkSpeed: speed,
 	})
-	if _, err := r.Load(boxAround(lon, lat, radiusDeg)); err != nil {
+	if _, err := r.Load(geo.Around(lon, lat, loadM)); err != nil {
 		dbg("no road data at %.5f,%.5f: %v", lon, lat, err)
 		return out, false
 	}
@@ -208,16 +208,28 @@ func (ix *nodeIndex) key(lon, lat float64) [2]int32 {
 	return [2]int32{int32(math.Floor(lon / ix.cell)), int32(math.Floor(lat / ix.cell))}
 }
 
-// cells visits the cells that could hold a node within maxM of the point. At this
-// cell size one ring covers joinM and two cover snapM.
+// cells visits the cells that could hold a node within maxM of the point. The
+// grid is in degrees, so the rings are counted separately by direction: a degree
+// of latitude is 110.6 km at its shortest and a degree of longitude is that times
+// cos(lat), so a longitude ring is only worth cos(lat) of a latitude ring and the
+// search has to reach further in x near the poles.
 func (ix *nodeIndex) cells(lon, lat, maxM float64, fn func(nodes []int32)) {
-	ring := int32(math.Ceil(maxM / (ix.cell * 111320)))
-	if ring < 1 {
-		ring = 1
+	const minMetresPerDegLat = 110574.0 // WGS84, at the equator's meridian
+	ringLat := int32(math.Ceil(maxM / (ix.cell * minMetresPerDegLat)))
+	if ringLat < 1 {
+		ringLat = 1
+	}
+	cos := math.Cos(lat * math.Pi / 180)
+	if cos < 1e-6 {
+		cos = 1e-6
+	}
+	ringLon := int32(math.Ceil(maxM / (ix.cell * 111320 * cos)))
+	if ringLon < 1 {
+		ringLon = 1
 	}
 	k := ix.key(lon, lat)
-	for dy := -ring; dy <= ring; dy++ {
-		for dx := -ring; dx <= ring; dx++ {
+	for dy := -ringLat; dy <= ringLat; dy++ {
+		for dx := -ringLon; dx <= ringLon; dx++ {
 			if nodes, ok := ix.grid[[2]int32{k[0] + dx, k[1] + dy}]; ok {
 				fn(nodes)
 			}

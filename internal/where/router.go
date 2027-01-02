@@ -2,6 +2,7 @@ package where
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
@@ -26,8 +27,10 @@ type RouterOptions struct {
 	// MaxLoads bounds the widening loop; each load pulls the row groups around
 	// one point.
 	MaxLoads int
-	// Radius of the box loaded around a point, in degrees.
-	LoadRadius float64
+	// Radius of the box loaded around a point, in metres. The box is the
+	// geodesic circle's extent (geo.Around), so it is right at any latitude;
+	// a square in degrees is not.
+	LoadRadiusM float64
 	// WalkSpeed is the walking pace in metres per second, for ModeWalk. Zero
 	// means the mode's own 1.4, which is 5 km/h; a rider's pace is slower, and
 	// an isochrone drawn at a fast pace reaches stops the rider cannot.
@@ -81,8 +84,8 @@ func (s *Service) NewRouter(opt RouterOptions) *Router {
 	if opt.MaxLoads <= 0 {
 		opt.MaxLoads = 12
 	}
-	if opt.LoadRadius <= 0 {
-		opt.LoadRadius = 0.02 // ~2 km, larger than the longest city segment
+	if opt.LoadRadiusM <= 0 {
+		opt.LoadRadiusM = 2000 // larger than the longest city segment
 	}
 	if opt.PartsDir == "" {
 		opt.PartsDir = filepath.Join(s.IndexDir, "transport")
@@ -149,7 +152,7 @@ func (r *Router) Load(rect geo.Rect) (bool, error) {
 	}
 	// Endpoints of a segment can sit in the next connector row group over, so
 	// connectors are pulled from a slightly wider box.
-	if err := collect("transportation", "connector", filepath.Join(r.opt.PartsDir, "connector"), &conParts, expand(rect, 0.01)); err != nil {
+	if err := collect("transportation", "connector", filepath.Join(r.opt.PartsDir, "connector"), &conParts, expandM(rect, 1000)); err != nil {
 		return false, err
 	}
 	if len(segParts) == 0 {
@@ -356,8 +359,8 @@ func (r *Router) covered(rect geo.Rect) bool {
 // Route finds a route, loading network as needed.
 func (r *Router) Route(fromLon, fromLat, toLon, toLat float64) (Route, error) {
 	t0 := time.Now()
-	fromRect := boxAround(fromLon, fromLat, r.opt.LoadRadius)
-	toRect := boxAround(toLon, toLat, r.opt.LoadRadius)
+	fromRect := geo.Around(fromLon, fromLat, r.opt.LoadRadiusM)
+	toRect := geo.Around(toLon, toLat, r.opt.LoadRadiusM)
 	if _, err := r.Load(fromRect); err != nil {
 		return Route{}, err
 	}
@@ -407,7 +410,7 @@ func (r *Router) Route(fromLon, fromLat, toLon, toLat float64) (Route, error) {
 				break
 			}
 			x, y := r.g.XY[node][0], r.g.XY[node][1]
-			box := boxAround(x, y, r.opt.LoadRadius)
+			box := geo.Around(x, y, r.opt.LoadRadiusM)
 			got, err := r.Load(box)
 			if err != nil {
 				return Route{}, err
@@ -419,8 +422,8 @@ func (r *Router) Route(fromLon, fromLat, toLon, toLat float64) (Route, error) {
 		}
 		if !loaded {
 			// Already covered: widen further out and keep trying.
-			r.opt.LoadRadius *= 2
-			if r.opt.LoadRadius > 0.4 {
+			r.opt.LoadRadiusM *= 2
+			if r.opt.LoadRadiusM > 44000 {
 				break
 			}
 		}
@@ -430,12 +433,18 @@ func (r *Router) Route(fromLon, fromLat, toLon, toLat float64) (Route, error) {
 	return Route{}, fmt.Errorf("where: no %s route found after %d loads", r.opt.Mode, r.Stats.Loads)
 }
 
-// expand grows a rect by d degrees on every side.
-func expand(r geo.Rect, d float64) geo.Rect {
-	return geo.Rect{XMin: r.XMin - d, YMin: r.YMin - d, XMax: r.XMax + d, YMax: r.YMax + d}
-}
-
-// boxAround is a square of ±d degrees around a point.
-func boxAround(lon, lat, d float64) geo.Rect {
-	return geo.Rect{XMin: lon - d, YMin: lat - d, XMax: lon + d, YMax: lat + d}
+// expandM grows a rect by metres on every side, each side by its own scale: a
+// degree of longitude is cos(lat) shorter than a degree of latitude, so a margin
+// in metres buys more degrees of longitude.
+func expandM(r geo.Rect, metres float64) geo.Rect {
+	dLat := metres / 110574.0 // the shortest degree of latitude on WGS84
+	cos := math.Cos(r.YMax * math.Pi / 180)
+	if c := math.Cos(r.YMin * math.Pi / 180); c < cos {
+		cos = c
+	}
+	if cos < 1e-6 {
+		cos = 1e-6
+	}
+	dLon := dLat / cos
+	return geo.Rect{XMin: r.XMin - dLon, YMin: r.YMin - dLat, XMax: r.XMax + dLon, YMax: r.YMax + dLat}
 }

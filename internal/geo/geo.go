@@ -1,10 +1,10 @@
-// Package geo holds the planar and spherical geometry this service needs,
-// with no dependencies beyond the standard library.
+// Package geo holds the geometry of the ellipsoid this service measures on —
+// WGS84 distances, destinations, areas and bounding boxes — with no dependencies
+// beyond the standard library. There is no flat earth anywhere in it: see
+// geodesic.go.
 package geo
 
 import "math"
-
-const earthRadiusM = 6371008.8
 
 // Rect is a lon/lat bounding box. Antimeridian-crossing boxes have XMin > XMax.
 type Rect struct {
@@ -36,39 +36,76 @@ func (r Rect) Intersects(o Rect) bool {
 }
 
 // Around returns the lon/lat box containing every point within radius meters of
-// the given point, clipped to valid coordinates.
+// the given point. The latitude extent is the meridian arc, exact from the direct
+// geodesic problem; the longitude extent is the easternmost (and, mirrored, the
+// westernmost) point of the geodesic circle, found by walking it — the widest
+// longitude is where the circle's tangent runs north, not where it runs east. A
+// flat-earth box would put those limits at Δlat/cos(lat), which is right in the
+// middle latitudes and wrong by a quarter near the poles.
 func Around(lon, lat, radiusM float64) Rect {
-	dLat := radiusM / earthRadiusM * 180 / math.Pi
-	cos := math.Cos(lat * math.Pi / 180)
-	if cos < 1e-6 {
-		cos = 1e-6
+	if radiusM <= 0 {
+		return Rect{XMin: lon, YMin: lat, XMax: lon, YMax: lat}
 	}
-	dLon := dLat / cos
-	r := Rect{XMin: lon - dLon, YMin: lat - dLat, XMax: lon + dLon, YMax: lat + dLat}
-	if r.YMin < -90 {
-		r.YMin = -90
+	_, north := GeodesicDestination(lon, lat, 0, radiusM)
+	_, south := GeodesicDestination(lon, lat, 180, radiusM)
+	dLon := circleLonExtent(lon, lat, radiusM)
+
+	r := Rect{
+		XMin: wrapLon(lon - dLon),
+		YMin: math.Max(-90, south),
+		XMax: wrapLon(lon + dLon),
+		YMax: math.Min(90, north),
 	}
-	if r.YMax > 90 {
-		r.YMax = 90
-	}
-	if r.XMin < -180 || r.XMax > 180 {
-		// wrap the box rather than clip it
-		if r.XMin < -180 {
-			r.XMin += 360
-		}
-		if r.XMax > 180 {
-			r.XMax -= 360
-		}
+	if r.YMin < -89.999999 && r.YMax > 89.999999 {
+		// A circle that takes in a pole has no longitude limit: every meridian is
+		// inside it.
+		return Rect{XMin: -180, YMin: r.YMin, XMax: 180, YMax: r.YMax}
 	}
 	return r
 }
 
-// DistanceM is the great-circle distance between two lon/lat points.
+// circleLonExtent is half the longitude span of the circle of radius metres about
+// a point: the largest λ − λ₀ over the ring, found by golden-section search on the
+// azimuth, whose maximum is a smooth interior one. It is good to a centimetre.
+func circleLonExtent(lon, lat, radiusM float64) float64 {
+	// The ring's longitude runs from lon−e to lon+e; the eastern extreme sits at an
+	// azimuth somewhere between due east and due north (south in the far south),
+	// so search the half circle that holds it.
+	lo, hi := 0.0, 180.0
+	gr := (math.Sqrt(5) - 1) / 2
+	x1, x2 := hi-gr*(hi-lo), lo+gr*(hi-lo)
+	f := func(b float64) float64 {
+		x, _ := GeodesicDestination(lon, lat, b, radiusM)
+		return wrapRadians((x-lon)*deg) * rad
+	}
+	f1, f2 := f(x1), f(x2)
+	for i := 0; i < 60 && hi-lo > 1e-9; i++ {
+		if f1 < f2 {
+			lo, x1, f1 = x1, x2, f2
+			x2 = lo + gr*(hi-lo)
+			f2 = f(x2)
+		} else {
+			hi, x2, f2 = x2, x1, f1
+			x1 = hi - gr*(hi-lo)
+			f1 = f(x1)
+		}
+	}
+	return math.Max(f1, f2)
+}
+
+// wrapLon folds a longitude into [−180, 180].
+func wrapLon(lon float64) float64 {
+	for lon < -180 || lon > 180 {
+		if lon < -180 {
+			lon += 360
+		} else {
+			lon -= 360
+		}
+	}
+	return lon
+}
+
+// DistanceM is the geodesic distance between two lon/lat points on WGS84.
 func DistanceM(lon1, lat1, lon2, lat2 float64) float64 {
-	const rad = math.Pi / 180
-	dLat := (lat2 - lat1) * rad
-	dLon := (lon2 - lon1) * rad
-	la1, la2 := lat1*rad, lat2*rad
-	h := math.Sin(dLat/2)*math.Sin(dLat/2) + math.Cos(la1)*math.Cos(la2)*math.Sin(dLon/2)*math.Sin(dLon/2)
-	return 2 * earthRadiusM * math.Asin(math.Sqrt(math.Min(1, h)))
+	return GeodesicDistance(lon1, lat1, lon2, lat2)
 }

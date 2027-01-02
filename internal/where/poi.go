@@ -290,7 +290,9 @@ func ParseArea(req api.POIRequest) (Area, error) {
 }
 
 // ParseGeoJSONPolygons decodes a GeoJSON Polygon or MultiPolygon into the
-// planar multi-polygon the point-in-polygon test wants.
+// lon/lat multi-polygon the point-in-polygon test wants. The test is topological,
+// not metric — inside or outside does not need a plane — so lon/lat degrees serve
+// it as they are.
 func ParseGeoJSONPolygons(raw []byte) (geo.Multi, error) {
 	var fc struct {
 		Type        string          `json:"type"`

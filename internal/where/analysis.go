@@ -63,33 +63,20 @@ func (s *Service) GeometryOp(ctx context.Context, req api.GeometryRequest) (api.
 		return api.GeometryResult{}, err
 	}
 	var out geom.Geometry = a
-	var geodesicArea float64
 	switch op {
 	case "", "measure", "area":
 		// measurement only
-	case "buffer":
+	case "buffer", "buffer_geodesic", "geodesic_buffer", "buffer_sphere":
 		if req.Meters <= 0 {
-			return api.GeometryResult{}, fmt.Errorf("where: buffer needs meters > 0")
+			return api.GeometryResult{}, fmt.Errorf("where: a buffer needs meters > 0")
 		}
+		// Every buffer is a geodesic buffer: see internal/geom/buffer.go. The old
+		// names are kept so a caller that asked for the geodesic one keeps
+		// working, and they now mean the same thing.
 		out, err = geom.BufferTol(a, req.Meters, req.ToleranceM)
-	case "buffer_geodesic", "geodesic_buffer", "buffer_sphere":
-		if req.Meters <= 0 {
-			return api.GeometryResult{}, fmt.Errorf("where: a geodesic buffer needs meters > 0")
+		if op != "buffer" {
+			op = "buffer_geodesic"
 		}
-		pt, ok := a.AsPoint()
-		if !ok {
-			return api.GeometryResult{}, fmt.Errorf("where: a geodesic buffer takes a point; buffering a shape on the ellipsoid is not implemented")
-		}
-		xy, _ := pt.XY()
-		ring := geom.GeodesicPointBuffer(xy.X, xy.Y, req.Meters, req.ToleranceM)
-		text := geodesicRingGeoJSON(ring)
-		g, err2 := geom.ParseGeoJSON([]byte(text))
-		if err2 != nil {
-			return api.GeometryResult{}, err2
-		}
-		out = g
-		geodesicArea = geom.SphericalPolygonArea(ring)
-		op = "buffer_geodesic"
 	case "simplify":
 		out, err = geom.Simplify(a, req.Meters)
 	case "intersect", "intersection", "clip", "union", "difference", "erase":
@@ -113,14 +100,19 @@ func (s *Service) GeometryOp(ctx context.Context, req api.GeometryRequest) (api.
 	}
 
 	res := api.GeometryResult{Op: op, Empty: geom.IsEmpty(out), Source: source}
-	if geodesicArea > 0 {
-		res.Geodesic = true
-		res.AreaOnSphereM2 = geodesicArea
+	buffered := op == "buffer" || op == "buffer_geodesic"
+	res.Geodesic = buffered
+	if buffered {
+		// A buffer's edges are arcs, not the straight lines drawn between the
+		// vertices, so its area is the geodesic-polygon area: the circle less the
+		// inscription the tolerance allowed.
+		res.AreaM2 = geom.GeodesicAreaM2(out)
+	} else {
+		res.AreaM2 = geom.AreaM2(out)
 	}
-	res.AreaM2 = geom.AreaM2(out)
 	res.LengthM = geom.LengthM(out)
 	res.Vertices = out.DumpCoordinates().Length()
-	if op == "buffer" {
+	if buffered {
 		radius := req.Meters
 		if req.ToleranceM > 0 {
 			res.ToleranceM = req.ToleranceM
@@ -183,18 +175,6 @@ func latOf(p *api.Point) *float64 {
 		return nil
 	}
 	return &p.Lat
-}
-
-// geodesicRingGeoJSON renders a lon/lat ring as a GeoJSON Polygon.
-func geodesicRingGeoJSON(ring [][2]float64) string {
-	out := `{"type":"Polygon","coordinates":[[`
-	for i, p := range ring {
-		if i > 0 {
-			out += ","
-		}
-		out += fmt.Sprintf("[%g,%g]", p[0], p[1])
-	}
-	return out + "]]}"
 }
 
 // shapeOf turns a stats request into the geometry the counts refer to: the

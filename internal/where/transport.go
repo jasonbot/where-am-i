@@ -474,13 +474,10 @@ func growTo(adj [][]halfEdge, i, j int) [][]halfEdge {
 
 // polylineMeters is the length of a lon/lat polyline.
 // bearing is the initial compass bearing from one point to another, degrees
-// clockwise from north.
+// clockwise from north: the azimuth at the start of the geodesic between them.
 func bearing(lon1, lat1, lon2, lat2 float64) float64 {
-	rad := math.Pi / 180
-	dLon := (lon2 - lon1) * rad
-	y := math.Sin(dLon) * math.Cos(lat2*rad)
-	x := math.Cos(lat1*rad)*math.Sin(lat2*rad) - math.Sin(lat1*rad)*math.Cos(lat2*rad)*math.Cos(dLon)
-	return math.Mod(math.Atan2(y, x)/rad+360, 360)
+	a := geo.InitialAzimuth(lon1, lat1, lon2, lat2)
+	return math.Mod(a+360, 360)
 }
 
 // edgeBearings returns the leave and arrive bearings of a polyline, in either
