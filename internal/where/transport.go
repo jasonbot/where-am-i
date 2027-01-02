@@ -373,6 +373,10 @@ var classSpeed = map[string]float64{ // km/h, free flow
 	"unclassified": 30, "service": 15, "alley": 10, "track": 15,
 }
 
+// walkModeMPS is the walking mode's own pace: 5 km/h, brisk. A rider goes
+// slower, which is what RouterOptions.WalkSpeed is for.
+const walkModeMPS = 1.4
+
 // modeAllows reports whether a class is usable in a mode, and the speed in m/s.
 func modeAllows(m Mode, class string) (bool, float64) {
 	switch m {
@@ -382,7 +386,7 @@ func modeAllows(m Mode, class string) (bool, float64) {
 			return false, 0
 		}
 		// 5 km/h, and steps cost double.
-		return true, 1.4
+		return true, walkModeMPS
 	case ModeBike:
 		switch class {
 		case "motorway", "motorway_link":

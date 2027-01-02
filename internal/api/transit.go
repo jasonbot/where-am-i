@@ -233,8 +233,18 @@ type TransitRouteRequest struct {
 	// default (2) and an explicit 0 is a single vehicle.
 	MaxTransfers *int `json:"max_transfers,omitempty" jsonschema:"vehicle changes allowed, default 2, 0 for a single vehicle"`
 	// AccessM is how far the rider walks to reach the service; zero means
-	// transit.DefaultAccessM, which is 1600 m.
-	AccessM float64 `json:"access_m,omitempty" jsonschema:"walking range at each end, default 1600 m"`
+	// transit.DefaultAccessM, which is 1600 m. It is the fallback range: the
+	// stops at each end are found by walking the streets, and this is the
+	// crow-flies radius used when that finds none.
+	AccessM float64 `json:"access_m,omitempty" jsonschema:"crow-flies walking range at each end, default 1600 m; the fallback for the walking isochrone"`
+	// AccessMinutes is the walking isochrone used to find the stops at each
+	// end: how long the rider will walk to reach the service, measured on
+	// streets rather than in a straight line. Zero means 10. A search that
+	// reaches no stop inside it falls back to AccessM, so a station across a
+	// river with one bridge is priced for the bridge, and a service with no
+	// road data behind it still answers. A negative value skips the isochrone
+	// and keeps to the AccessM range alone.
+	AccessMinutes float64 `json:"access_minutes,omitempty" jsonschema:"minutes walked to the first stop and from the last, default 10, measured on streets"`
 	// WalkKMH is the walking pace the search assumes, default 3.2 (2 mph).
 	WalkKMH float64 `json:"walk_kmh,omitempty" jsonschema:"walking pace assumed, default 3.2 km/h"`
 	// WindowMinutes bounds the departure horizon, default 240.
@@ -312,7 +322,11 @@ type TransitRouteResult struct {
 	Legs     []TransitRouteLeg `json:"legs"`
 	// WalkLegs says how the walking legs were measured: "graph" for the street
 	// network, "crow-flies" for the straight line, "none" when there are no legs.
-	WalkLegs  string `json:"walk_legs,omitempty"`
-	Note      string `json:"note,omitempty"`
-	ElapsedMS int64  `json:"elapsed_ms"`
+	WalkLegs string `json:"walk_legs,omitempty"`
+	// AccessWalk says how the stops at the two ends were found: "graph" for the
+	// walking isochrone on streets, "crow-flies" for the radius, "mixed" when
+	// one end was measured each way, and empty when there was no journey.
+	AccessWalk string `json:"access_walk,omitempty"`
+	Note       string `json:"note,omitempty"`
+	ElapsedMS  int64  `json:"elapsed_ms"`
 }

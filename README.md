@@ -325,7 +325,8 @@ Walk legs carry a distance; ride legs carry the route and its headsign.
 | `-from`, `-to` | `lat,lon` at each end; required |
 | `-start` | departure time, RFC 3339; default now |
 | `-agency` | comma-separated feed ids, e.g. `mdb-29,mdb-30`; default: every feed whose coverage contains both ends, cached first, three at most |
-| `-access-m` | how far the rider walks to reach the service at each end, default 1600 |
+| `-access-m` | crow-flies walking range at each end, default 1600; the fallback for the isochrone |
+| `-access-minutes` | minutes walked to the first stop and from the last, default 10, measured on streets |
 | `-max-transfers` | vehicle changes allowed, default 2; `0` is a single vehicle |
 | `-walk-kmh` | walking pace the search assumes, default 3.2 |
 | `-window-minutes` | how far ahead to search, default 240 |
@@ -334,6 +335,17 @@ Walk legs carry a distance; ride legs carry the route and its headsign.
 A journey is a walk to a stop, a sequence of vehicles, a walk at the other end,
 and any changes between them. The search is depart-after, so later vehicles are
 found by moving `-start`; there is no arrival-time search.
+
+The stops a journey can board at are the ones inside a walking isochrone of
+each end: ten minutes on the street network, at the assumed pace, which is why a
+station across a river with one bridge is priced for the bridge rather than for
+the straight line through the water. The walk graph is patchy data, so the walk
+to a stop is measured from whichever node of it reaches the stop soonest, and
+from whichever node is nearest the rider: a plaza beside two pieces of network
+that do not join is not a place to be stranded. When the isochrone reaches no stop at all —
+a position behind a wall, or no road data behind the service — the search falls
+back to the crow-flies `-access-m` range, so the answer it has always given still
+stands. `access_walk` in the JSON says which of the two found the stops.
 
 The walking legs at the two ends are measured on the street network when the
 graph is at hand, and fall back to crow-flies when it is not — the transit-only

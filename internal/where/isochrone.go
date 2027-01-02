@@ -29,15 +29,54 @@ type Isochrone struct {
 // Reachable runs Dijkstra from a node and returns the nodes reachable within
 // maxSecs, with the time to each.
 func (g *Graph) Reachable(from int, maxSecs float64) ([]int, []float64) {
+	dist, _ := g.ReachableDist(from, maxSecs)
+	var reached []int
+	var out []float64
+	for node, d := range dist {
+		if math.IsInf(d, 1) {
+			continue
+		}
+		reached = append(reached, node)
+		out = append(out, d)
+	}
+	return reached, out
+}
+
+// ReachableDist is Reachable's Dijkstra without the list: for every node, the
+// quickest time to it and the metres walked or ridden along that path, both
+// +Inf where the budget does not reach.
+func (g *Graph) ReachableDist(from int, maxSecs float64) (dist, metres []float64) {
+	return g.reachFrom([]walkSource{{node: from}}, maxSecs)
+}
+
+// walkSource is one way onto the network: a node, and the time and metres it
+// takes to get to it from where the rider stands.
+type walkSource struct {
+	node   int
+	secs   float64
+	metres float64
+}
+
+// reachFrom is one Dijkstra from several starting nodes at once, each beginning
+// at its own time and metres. That is how a point is joined to the graph: a
+// rider beside two pieces of network that do not meet can leave along either.
+func (g *Graph) reachFrom(src []walkSource, maxSecs float64) (dist, metres []float64) {
 	n := len(g.Nodes)
-	dist := make([]float64, n)
+	dist = make([]float64, n)
+	metres = make([]float64, n)
 	done := make([]bool, n)
 	for i := range dist {
 		dist[i] = math.Inf(1)
 	}
-	dist[from] = 0
-	open := &nodeHeap{{node: from, f: 0}}
-	var reached []int
+	open := &nodeHeap{}
+	for _, s := range src {
+		if s.node < 0 || s.node >= n || s.secs > maxSecs || s.secs >= dist[s.node] {
+			continue
+		}
+		dist[s.node] = s.secs
+		metres[s.node] = s.metres
+		heapPush(open, heapItem{node: s.node, f: s.secs})
+	}
 	for open.Len() > 0 {
 		cur := heapPop(open)
 		if done[cur.node] {
@@ -47,22 +86,18 @@ func (g *Graph) Reachable(from int, maxSecs float64) ([]int, []float64) {
 		if dist[cur.node] > maxSecs {
 			break
 		}
-		reached = append(reached, cur.node)
 		for _, e := range g.adj[cur.node] {
 			if done[e.to] {
 				continue
 			}
 			if t := dist[cur.node] + e.secs; t < dist[e.to] && t <= maxSecs {
 				dist[e.to] = t
+				metres[e.to] = metres[cur.node] + e.metres
 				heapPush(open, heapItem{node: e.to, f: t})
 			}
 		}
 	}
-	out := make([]float64, len(reached))
-	for i, node := range reached {
-		out[i] = dist[node]
-	}
-	return reached, out
+	return dist, metres
 }
 
 // ReachableArea loads the network a time budget could reach and returns the hull
@@ -73,7 +108,7 @@ func (s *Service) ReachableArea(lon, lat, seconds float64, mode Mode, partsDir s
 		return Isochrone{}, fmt.Errorf("where: isochrone needs a positive time budget")
 	}
 	// How far the budget could possibly reach, at the mode's fastest speed.
-	speed := 1.4
+	speed := walkModeMPS
 	switch mode {
 	case ModeBike:
 		speed = 4.5

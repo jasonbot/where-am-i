@@ -58,6 +58,19 @@ func (s *Service) TransitRoute(ctx context.Context, req api.TransitRouteRequest)
 		return api.TransitRouteResult{}, transitErr(err)
 	}
 	transfers := transfersAllowed(req.MaxTransfers)
+	// The stops at each end are the ones within a walking isochrone of it, on
+	// streets rather than as the crow flies; the crow-flies range is what the
+	// search falls back to when the streets reach nothing, or when a service
+	// with no road data behind it is asked.
+	accessSecs := transit.DefaultAccessSecs
+	if req.AccessMinutes > 0 {
+		accessSecs = req.AccessMinutes * 60
+	}
+	walk := WalkIsochrone{Service: s, Speed: walkMPS, Workers: 4}
+	if s.Fetch == nil || req.AccessMinutes < 0 {
+		// No road data, or the caller asked for the crow-flies range alone.
+		walk.Service = nil
+	}
 	j, err := net.Plan(transit.RouteQuery{
 		From:            [2]float64{req.From.Lon, req.From.Lat},
 		To:              [2]float64{req.To.Lon, req.To.Lat},
@@ -65,6 +78,8 @@ func (s *Service) TransitRoute(ctx context.Context, req api.TransitRouteRequest)
 		MaxTransfers:    transfers,
 		WalkSpeedMPS:    walkMPS,
 		AccessM:         req.AccessM,
+		Walk:            walk,
+		AccessSecs:      accessSecs,
 		TransferPenalty: transit.DefaultTransferPenalty,
 		Window:          window,
 	})
@@ -135,6 +150,16 @@ func (s *Service) TransitRoute(ctx context.Context, req api.TransitRouteRequest)
 			out.WalkSource = "crow-flies"
 		}
 		res.Legs = append(res.Legs, out)
+	}
+
+	// How the two ends were found is worth saying: a "crow-flies" here means the
+	// street data was not there, or reached no stop, and the radius answered.
+	switch {
+	case j.AccessSource == "" || j.EgressSource == "":
+	case j.AccessSource == j.EgressSource:
+		res.AccessWalk = j.AccessSource
+	default:
+		res.AccessWalk = "mixed"
 	}
 
 	// No itinerary: there is nothing to time, and nothing to measure.

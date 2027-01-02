@@ -44,6 +44,12 @@ const (
 	// houses it serves, and an access walk that stops at 800 m hides the whole
 	// BART network from anyone living in the flats.
 	DefaultAccessM = 1600.0
+	// DefaultAccessSecs is how long a rider will walk to reach the service when
+	// a WalkProvider is set: ten minutes, measured on streets rather than in a
+	// straight line. The crow-flies AccessM range is the fallback, so this is
+	// the tighter of the two budgets in a city and the more honest one in a
+	// suburb where the streets wander.
+	DefaultAccessSecs = 600.0
 	// MaxWalkOnlyM is the longest walk a walk-only answer may be. Past it,
 	// "walk the whole way" is not an itinerary and the search says there is
 	// none rather than dressing an eight-hour hike up as a route.
@@ -79,16 +85,58 @@ type RouteQuery struct {
 	TransferPenalty time.Duration
 	// AccessM bounds the walk at each end; zero means DefaultAccessM.
 	AccessM float64
-	// MaxAccessStops caps the stops considered at each end.
+	// Walk, when set, prices the walk to and from the stops on the street
+	// network instead of by crow-flies.
+	Walk WalkProvider
+	// AccessSecs is the walking isochrone used to find the stops at each end
+	// when Walk is set; zero means DefaultAccessSecs. A search that finds no
+	// stop inside it falls back to the AccessM crow-flies range.
+	AccessSecs float64
+	// MaxAccessStops caps the stops considered at each end, across all feeds,
+	// quickest walk first.
 	MaxAccessStops int
 	// Window bounds the search departure horizon; zero means DefaultWindow.
 	Window time.Duration
+}
+
+// WalkStop is a stop a search may walk to, in lon/lat.
+type WalkStop struct {
+	Lon, Lat float64
+}
+
+// WalkTime is what one walk to a stop costs. Secs is negative when the walk
+// does not reach the stop at all.
+type WalkTime struct {
+	Secs   float64
+	Metres float64
+}
+
+// WalkProvider prices the walk from a point to the stops around it. The search
+// asks for it twice, once at each end of the journey, and prefers the stops it
+// reaches inside the time budget; when it reaches none, or when it has no street
+// data to answer with, the crow-flies range takes over.
+//
+// Implementations must return one result per stop, in the order given, and
+// report false from the second return when they cannot answer at all — no walk
+// network, no data, a point outside every coverage. A false answer is not an
+// error: it is the cue to fall back.
+type WalkProvider interface {
+	WalkTimes(lon, lat float64, maxSecs float64, stops []WalkStop) ([]WalkTime, bool)
 }
 
 // LegKind separates the two things a journey is made of.
 const (
 	LegWalk = "walk"
 	LegRide = "ride"
+)
+
+// How an access or egress walk was measured.
+const (
+	// WalkSourceGraph is a walk priced by the WalkProvider on the streets.
+	WalkSourceGraph = "graph"
+	// WalkSourceCrow is a crow-flies walk, the fallback when the streets are
+	// not at hand or reach nothing.
+	WalkSourceCrow = "crow-flies"
 )
 
 // Leg is one stretch of a journey: a walk between two points, or a vehicle
@@ -124,7 +172,7 @@ type Leg struct {
 	// carry the same name (or none), so an itinerary can name its operator
 	// without guessing at a label.
 	SourceID string `json:"source_id,omitempty"`
-	Stops  int    `json:"stops,omitempty"`
+	Stops    int    `json:"stops,omitempty"`
 }
 
 // Journey is one itinerary from a depart-after search.
@@ -139,9 +187,15 @@ type Journey struct {
 	Rides     int
 	// WalkMetres is the total walked, access and egress included.
 	WalkMetres float64
-	// AccessMetres and EgressMetres are the walks at the ends, crow-flies.
+	// AccessMetres and EgressMetres are the walks at the ends, measured on the
+	// streets when a walk provider priced them and crow-flies otherwise.
 	AccessMetres float64
 	EgressMetres float64
+	// AccessSource and EgressSource say how those walks were measured:
+	// WalkSourceGraph when the walk provider priced them, WalkSourceCrow
+	// otherwise.
+	AccessSource string
+	EgressSource string
 	// Rounds is how many vehicles the search considered at most.
 	Rounds int
 	// Found is false when there is no itinerary: nothing in the schedule
@@ -320,6 +374,11 @@ func (n *Network) Plan(q RouteQuery) (*Journey, error) {
 	if accessM <= 0 {
 		accessM = DefaultAccessM
 	}
+	// The isochrone is the access walk when there is a walk provider to draw
+	// it; without one the crow-flies range is the whole story.
+	if q.Walk != nil && q.AccessSecs <= 0 {
+		q.AccessSecs = DefaultAccessSecs
+	}
 	penalty := q.TransferPenalty
 	if penalty <= 0 {
 		penalty = DefaultTransferPenalty
@@ -407,23 +466,16 @@ func (n *Network) Plan(q RouteQuery) (*Journey, error) {
 	}
 
 	// Access: the stops within walking range of the origin in every feed.
-	marked := make([]int32, 0, 32)
+	access, accessSource := n.walkEnd(q, q.From[0], q.From[1], walk, accessM)
+	marked := make([]int32, 0, len(access))
 	accessMetres := 0.0
-	for fi, f := range n.Feeds {
-		for _, h := range f.StopsNear(q.From[0], q.From[1], accessM, q.MaxAccessStops) {
-			si, ok := f.StopIndex(h.Stop.ID)
-			if !ok {
-				continue
-			}
-			g := n.first[fi] + int32(si)
-			secs := walkSecs(h.DistanceM)
-			if startUnix+secs < tau[0][g] {
-				tau[0][g] = startUnix + secs
-				labels[0][g] = label{arr: startUnix + secs, kind: labelAccess, metres: float32(h.DistanceM)}
-				marked = append(marked, g)
-				if accessMetres == 0 || h.DistanceM < accessMetres {
-					accessMetres = h.DistanceM
-				}
+	for _, a := range access {
+		if startUnix+a.secs < tau[0][a.stop] {
+			tau[0][a.stop] = startUnix + a.secs
+			labels[0][a.stop] = label{arr: startUnix + a.secs, kind: labelAccess, metres: float32(a.metres)}
+			marked = append(marked, a.stop)
+			if accessMetres == 0 || a.metres < accessMetres {
+				accessMetres = a.metres
 			}
 		}
 	}
@@ -436,22 +488,13 @@ func (n *Network) Plan(q RouteQuery) (*Journey, error) {
 
 	// Egress: any stop within walking range of the destination finishes a
 	// journey. The candidates are gathered once, then scored per round.
-	type exit struct {
-		stop int32
-		m    float64
-	}
-	var exits []exit
-	for fi, f := range n.Feeds {
-		for _, h := range f.StopsNear(q.To[0], q.To[1], accessM, q.MaxAccessStops) {
-			si, ok := f.StopIndex(h.Stop.ID)
-			if !ok {
-				continue
-			}
-			exits = append(exits, exit{stop: n.first[fi] + int32(si), m: h.DistanceM})
-		}
+	egress, egressSource := n.walkEnd(q, q.To[0], q.To[1], walk, accessM)
+	exits := make([]egressStop, len(egress))
+	for i, e := range egress {
+		exits[i] = egressStop{stop: e.stop, m: e.metres, secs: e.secs}
 	}
 	bestArr, bestRound, bestStop := int64(math.MaxInt64), 0, int32(-1)
-	var bestEgress float64
+	var bestEgress egressStop
 	consider := func(round int, stops []int32) {
 		for _, s := range stops {
 			if tau[round][s] == math.MaxInt64 {
@@ -461,9 +504,8 @@ func (n *Network) Plan(q RouteQuery) (*Journey, error) {
 				if e.stop != s {
 					continue
 				}
-				arr := tau[round][s] + walkSecs(e.m)
-				if arr < bestArr {
-					bestArr, bestRound, bestStop, bestEgress = arr, round, s, e.m
+				if arr := tau[round][s] + e.secs; arr < bestArr {
+					bestArr, bestRound, bestStop, bestEgress = arr, round, s, e
 				}
 			}
 		}
@@ -628,11 +670,12 @@ func (n *Network) Plan(q RouteQuery) (*Journey, error) {
 		}
 		return n.walkOnly(q, start, walk, note), nil
 	}
-	j, err := n.buildJourney(q, start, walk, labels, tau, bestRound, bestStop, bestEgress, rounds)
+	j, err := n.buildJourney(q, start, labels, tau, bestRound, bestStop, bestEgress, rounds)
 	if err != nil {
 		return nil, err
 	}
 	j.AccessMetres = accessMetres
+	j.AccessSource, j.EgressSource = accessSource, egressSource
 	if j.Rides == 0 {
 		// A journey with no vehicle on it is a walk, however many footpath
 		// hops the search stitched it from.
@@ -644,6 +687,124 @@ func (n *Network) Plan(q RouteQuery) (*Journey, error) {
 		}
 	}
 	return j, nil
+}
+
+// accessStop is a stop reachable on foot from one end of a journey.
+type accessStop struct {
+	stop   int32
+	secs   int64
+	metres float64
+}
+
+// egressStop is the one accessStop a journey finishes at.
+type egressStop struct {
+	stop int32
+	secs int64
+	m    float64
+}
+
+// walkEnd finds the stops a rider can walk to from one end of the journey and
+// prices each walk. With a walk provider the answer is the isochrone the street
+// network draws around the point; when that finds nothing — a stop behind a
+// wall, a walk the streets do not connect, or no street data at all — the
+// crow-flies AccessM range is the fallback, because an empty answer there would
+// lose a journey that has always worked. It reports how the walks were
+// measured, and "" when there are none.
+func (n *Network) walkEnd(q RouteQuery, lon, lat, walk, accessM float64) ([]accessStop, string) {
+	isochrone := q.Walk != nil && q.AccessSecs > 0
+	// The stops worth asking about: a street path is longer than the straight
+	// line, so the isochrone can only reach what is nearer than its budget.
+	candM := accessM
+	if isochrone {
+		if reach := q.AccessSecs * walk * 1.02; reach > candM {
+			candM = reach
+		}
+	}
+	type cand struct {
+		stop     int32
+		lon, lat float64
+		m        float64
+	}
+	var cands []cand
+	for fi, f := range n.Feeds {
+		for _, h := range f.StopsNear(lon, lat, candM, 0) {
+			si, ok := f.StopIndex(h.Stop.ID)
+			if !ok {
+				continue
+			}
+			cands = append(cands, cand{
+				stop: n.first[fi] + int32(si),
+				lon:  h.Stop.Lon, lat: h.Stop.Lat, m: h.DistanceM,
+			})
+		}
+	}
+	if len(cands) == 0 {
+		return nil, ""
+	}
+	out := make([]accessStop, 0, len(cands))
+	if isochrone {
+		stops := make([]WalkStop, len(cands))
+		for i, c := range cands {
+			stops[i] = WalkStop{Lon: c.lon, Lat: c.lat}
+		}
+		if times, ok := q.Walk.WalkTimes(lon, lat, q.AccessSecs, stops); ok && len(times) == len(cands) {
+			for i, c := range cands {
+				t := times[i]
+				if !(t.Secs >= 0) || t.Secs > q.AccessSecs {
+					continue
+				}
+				m := t.Metres
+				if m <= 0 {
+					m = c.m
+				}
+				out = append(out, accessStop{stop: c.stop, secs: int64(math.Round(t.Secs)), metres: m})
+			}
+			if len(out) > 0 {
+				sortAccess(out)
+				return capAccess(out, q.MaxAccessStops), WalkSourceGraph
+			}
+			out = out[:0]
+		}
+	}
+	for _, c := range cands {
+		if c.m > accessM {
+			continue
+		}
+		out = append(out, accessStop{stop: c.stop, secs: walkSecsOf(c.m, walk), metres: c.m})
+	}
+	if len(out) == 0 {
+		return nil, ""
+	}
+	sortAccess(out)
+	return capAccess(out, q.MaxAccessStops), WalkSourceCrow
+}
+
+// walkSecsOf is the time one crow-flies walk takes at the assumed pace.
+func walkSecsOf(metres, walk float64) int64 {
+	return int64(math.Round(metres / walk))
+}
+
+// sortAccess puts the quickest walks first, so a capped list keeps the stops a
+// rider would have picked.
+func sortAccess(s []accessStop) {
+	sort.SliceStable(s, func(i, j int) bool {
+		if s[i].secs != s[j].secs {
+			return s[i].secs < s[j].secs
+		}
+		if s[i].metres != s[j].metres {
+			return s[i].metres < s[j].metres
+		}
+		return s[i].stop < s[j].stop
+	})
+}
+
+// capAccess trims the list to the most stops the search should consider, if it
+// was given a cap at all.
+func capAccess(s []accessStop, max int) []accessStop {
+	if max > 0 && len(s) > max {
+		return s[:max]
+	}
+	return s
 }
 
 // relaxFootpaths walks one hop from every stop this round improved: a rider who
@@ -681,7 +842,7 @@ func (n *Network) relaxFootpaths(k int, tau [][]int64, labels [][]label, seeds [
 
 // buildJourney turns the label chain at the winning stop into legs, newest
 // first, then reverses it.
-func (n *Network) buildJourney(q RouteQuery, start time.Time, walk float64, labels [][]label, tau [][]int64, round int, stop int32, egressM float64, rounds int) (*Journey, error) {
+func (n *Network) buildJourney(q RouteQuery, start time.Time, labels [][]label, tau [][]int64, round int, stop int32, egress egressStop, rounds int) (*Journey, error) {
 	at := func(f *Feed, unix int64) time.Time { return time.Unix(unix, 0).In(f.loc) }
 	inst := func(s int32) (int, int32) { return int(n.feedOf[s]), n.stopOf[s] }
 	stopAt := func(s int32) (Stop, *Feed) {
@@ -710,10 +871,10 @@ func (n *Network) buildJourney(q RouteQuery, start time.Time, walk float64, labe
 				From: pt(lb.board), To: pt(s),
 				FromName: board.Name, ToName: alight.Name,
 				FromStopID: board.ID, ToStopID: alight.ID,
-				Start:   at(f, lb.dep),
-				Arrive:  at(f, lb.arr),
-				Seconds: int(lb.arr - lb.dep),
-				Agency:  f.agencyName(),
+				Start:    at(f, lb.dep),
+				Arrive:   at(f, lb.arr),
+				Seconds:  int(lb.arr - lb.dep),
+				Agency:   f.agencyName(),
 				SourceID: f.Meta.SourceID,
 			}
 			if ids, err := f.TripIDs(); err == nil && int(lb.trip) < len(ids) {
@@ -801,7 +962,7 @@ done:
 	// rider gets off rather than when the journey ends.
 	{
 		sp, f := stopAt(stop)
-		secs := int64(math.Round(egressM / walk))
+		secs := egress.secs
 		legs = append(legs, Leg{
 			Kind: LegWalk,
 			From: pt(stop), To: [2]float64{q.To[0], q.To[1]},
@@ -810,7 +971,7 @@ done:
 			Start:      at(f, bestArr),
 			Arrive:     at(f, bestArr+secs),
 			Seconds:    int(secs),
-			Metres:     round1(egressM),
+			Metres:     round1(egress.m),
 		})
 	}
 	out := &Journey{

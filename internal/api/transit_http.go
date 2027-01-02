@@ -135,6 +135,7 @@ func registerTransit(mux *http.ServeMux, svc Service) {
 				Agency:        q.Get("agency"),
 				Start:         q.Get("start"),
 				AccessM:       atof(q.Get("access_m")),
+				AccessMinutes: atof(q.Get("access_minutes")),
 				WalkKMH:       atof(q.Get("walk_kmh")),
 				WindowMinutes: atof(q.Get("window_minutes")),
 				Refresh:       q.Get("refresh") == "true",

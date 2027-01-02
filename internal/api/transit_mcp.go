@@ -56,7 +56,8 @@ type TransitRouteInput struct {
 	ToLon         float64 `json:"to_lon" jsonschema:"longitude of the destination"`
 	Start         string  `json:"start,omitempty" jsonschema:"RFC3339 departure instant, e.g. 2026-03-02T08:00:00-08:00; empty means now"`
 	MaxTransfers  *int    `json:"max_transfers,omitempty" jsonschema:"vehicle changes allowed, default 2, 0 for a single vehicle"`
-	AccessM       float64 `json:"access_m,omitempty" jsonschema:"walking range at each end, default 1600 m"`
+	AccessM       float64 `json:"access_m,omitempty" jsonschema:"crow-flies walking range at each end, default 1600 m; the fallback for the walking isochrone"`
+	AccessMinutes float64 `json:"access_minutes,omitempty" jsonschema:"minutes walked to the first stop and from the last, default 10, measured on streets"`
 	WalkKMH       float64 `json:"walk_kmh,omitempty" jsonschema:"walking pace assumed, default 3.2 km/h"`
 	WindowMinutes float64 `json:"window_minutes,omitempty" jsonschema:"how far ahead to search, default 240 minutes"`
 	WalkGraph     *bool   `json:"walk_graph,omitempty" jsonschema:"walk the legs on streets (default true) rather than crow-flies"`
@@ -232,8 +233,10 @@ func registerTransitTools(s *mcp.Server, svc Service) {
 			"order, each with its own start and arrive time, the line and headsign for a ride, and the walk for a " +
 			"transfer; the total, the walk metres and how many changes it takes. It answers with the walk alone " +
 			"(rides=0) when waiting does not pay. This is the schedule, not live vehicle positions, so a delay in " +
-			"the street is not in it. One feed per request: statewide and cross-border trips need one call per " +
-			"authority.",
+			"the street is not in it. The stops it can board at are the ones within a ten-minute walk of each end, " +
+			"measured on streets (access_minutes); when the streets reach none it falls back to a crow-flies " +
+			"access_m range, and access_walk says which it used. One feed per request: statewide and cross-border " +
+			"trips need one call per authority.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in TransitRouteInput) (*mcp.CallToolResult, TransitRouteResult, error) {
 		req := TransitRouteRequest{
 			Agency:        in.Agency,
@@ -243,6 +246,7 @@ func registerTransitTools(s *mcp.Server, svc Service) {
 			Start:         in.Start,
 			MaxTransfers:  in.MaxTransfers,
 			AccessM:       in.AccessM,
+			AccessMinutes: in.AccessMinutes,
 			WalkKMH:       in.WalkKMH,
 			WalkGraph:     in.WalkGraph,
 			WindowMinutes: in.WindowMinutes,

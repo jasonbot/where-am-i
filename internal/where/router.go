@@ -28,6 +28,10 @@ type RouterOptions struct {
 	MaxLoads int
 	// Radius of the box loaded around a point, in degrees.
 	LoadRadius float64
+	// WalkSpeed is the walking pace in metres per second, for ModeWalk. Zero
+	// means the mode's own 1.4, which is 5 km/h; a rider's pace is slower, and
+	// an isochrone drawn at a fast pace reaches stops the rider cannot.
+	WalkSpeed float64
 	// Cost, when set, prices each edge: a multiplier on its travel time, and
 	// optionally a travel time of its own.
 	Cost CostFunc
@@ -284,6 +288,11 @@ func (r *Router) add(net Network) {
 		ok, speed := modeAllows(r.opt.Mode, seg.Class)
 		if !ok || len(seg.Connects) < 2 {
 			continue
+		}
+		// A walking class keeps its own relative pace — steps stay slower — but
+		// moves at the rider's speed rather than the mode's brisk 1.4 m/s.
+		if r.opt.Mode == ModeWalk && r.opt.WalkSpeed > 0 {
+			speed *= r.opt.WalkSpeed / walkModeMPS
 		}
 		// A segment's endpoint connectors can live in a connector row group that
 		// was not loaded, even when the segment itself was. Dropping such

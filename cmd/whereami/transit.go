@@ -75,7 +75,8 @@ func runTransitRoute(args []string) error {
 	to := fs.String("to", "", "lat,lon of the destination")
 	startStr := fs.String("start", "", "RFC3339 instant to leave, e.g. 2026-03-02T08:00:00-08:00 (default: now)")
 	maxTransfers := fs.Int("max-transfers", 2, "vehicle changes allowed (0 is a single vehicle)")
-	accessM := fs.Float64("access-m", transit.DefaultAccessM, "how far to walk to reach the service at each end")
+	accessM := fs.Float64("access-m", transit.DefaultAccessM, "crow-flies walking range at each end, the fallback for the walking isochrone")
+	accessMin := fs.Float64("access-minutes", 10, "minutes walked to the first stop and from the last, measured on streets; 0 means 10, a negative value keeps to -access-m")
 	walkKMH := fs.Float64("walk-kmh", 3.2, "walking pace assumed")
 	windowMin := fs.Float64("window-minutes", 240, "how far ahead to search")
 	noGraph := fs.Bool("no-walk-graph", false, "measure the walking legs as straight lines instead of on streets")
@@ -103,6 +104,7 @@ func runTransitRoute(args []string) error {
 		Start:         *startStr,
 		MaxTransfers:  maxTransfers,
 		AccessM:       *accessM,
+		AccessMinutes: *accessMin,
 		WalkKMH:       *walkKMH,
 		WindowMinutes: *windowMin,
 		WalkGraph:     &graph,
