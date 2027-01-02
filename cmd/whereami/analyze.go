@@ -93,9 +93,6 @@ func runAnalyze(args []string) error {
 		return err
 	}
 	fmt.Printf("%s: %.0f m2 (%.4f km2)  %.0f m perimeter/length  %d vertices", res.Op, res.AreaM2, res.AreaM2/1e6, res.LengthM, res.Vertices)
-	if res.Geodesic {
-		fmt.Printf("  geodesic buffer")
-	}
 	if res.ToleranceM > 0 {
 		fmt.Printf("  within %.2f m of a true circle", res.ToleranceM)
 	}

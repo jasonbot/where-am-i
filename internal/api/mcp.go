@@ -292,7 +292,7 @@ func MCPServer(svc Service) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "geometry_op",
-		Description: "Geometry on GeoJSON: buffer a shape by metres (geodesically, on the WGS84 ellipsoid), intersect/union/difference two shapes, simplify, or just measure. Areas and perimeters are on the ellipsoid, not a plane, so a buffer is round at any latitude. Use it for 'how big is this', 'clip this to that', 'what is within 500 m of here'.",
+		Description: "Geometry on GeoJSON: buffer a shape by metres (geodesic, on the WGS84 ellipsoid), intersect/union/difference two shapes, simplify, or just measure. Areas and perimeters are on the ellipsoid, not a plane. Use it for 'how big is this', 'clip this to that', 'what is within 500 m of here'.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in GeometryInput) (*mcp.CallToolResult, GeometryResult, error) {
 		req := GeometryRequest{Op: in.Op, ARef: in.ARef, BRef: in.BRef, Meters: in.Meters, ToleranceM: in.ToleranceM,
 			DivisionID: in.DivisionID, PlaceID: in.PlaceID, AddressID: in.AddressID, Handle: in.Handle}

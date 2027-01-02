@@ -207,14 +207,14 @@ func TestAroundFollowsTheGeodesicCircle(t *testing.T) {
 			maxLat = math.Max(maxLat, y)
 			minLat = math.Min(minLat, y)
 		}
-		if dLon := math.Abs(wrapRadians((box.XMax - lon) * deg)) * rad; dLon < maxLon-1e-6 {
+		if dLon := math.Abs(wrapRadians((box.XMax-lon)*deg)) * rad; dLon < maxLon-1e-6 {
 			t.Errorf("%v: box half-width %.9f° misses a point at %.9f°", c, dLon, maxLon)
 		}
 		if lat > 0 && maxLat > box.YMax+1e-9 || lat < 0 && minLat < box.YMin-1e-9 {
 			t.Errorf("%v: box latitude [%f,%f] misses [%f,%f]", c, box.YMin, box.YMax, minLat, maxLat)
 		}
 		// Not loose: within a hair of the circle.
-		if dLon := math.Abs(wrapRadians((box.XMax - lon) * deg)) * rad; dLon > maxLon*1.001+1e-9 {
+		if dLon := math.Abs(wrapRadians((box.XMax-lon)*deg)) * rad; dLon > maxLon*1.001+1e-9 {
 			t.Errorf("%v: box half-width %.9f° is far wider than the circle's %.9f°", c, dLon, maxLon)
 		}
 	}

@@ -173,27 +173,22 @@ Oakland, California first. Each hit has `population` in its components. REST
 
 ```sh
 $ ./whereami analyze -lat 37.738478 -lon -122.144079 -buffer 500
-buffer: 780361 m2 (0.7804 km2)  3137 m perimeter/length  33 vertices  geodesic buffer  within 2.50 m of a true circle
+buffer: 780361 m2 (0.7804 km2)  3137 m perimeter/length  33 vertices  within 2.50 m of a true circle
+$ cat box.geojson
+{"type":"Polygon","coordinates":[[[-122.15,37.73],[-122.13,37.73],[-122.13,37.75],[-122.15,37.75],[-122.15,37.73]]]}
 $ ./whereami analyze -op intersect -buffer 800 -b box.geojson -lat 37.738478 -lon -122.144079
-intersect: 967806 m2 (0.9678 km2)  3891 m perimeter/length
+intersect: 1767180 m2 (1.7672 km2)  4854 m perimeter/length  26 vertices
 ```
 
 Operations: `buffer`, `buffer_geodesic`, `intersect`, `union`, `difference`,
 `simplify`, `measure`. Input is GeoJSON, a ref, or an Overture id, and the same
 holds for the second shape.
 
-Everything is measured on the WGS84 ellipsoid, and every shape is built there
-too. A perimeter is the sum of its segments' geodesic lengths. An area is the
-surface integral of the ellipsoid's area element over the polygon, summed along
-the ring with no projection in the way — exact for edges straight in longitude
-and latitude, which is what GeoJSON says an edge is, and, for a buffer, the
-area the arcs enclose (Karney 2011, *Algorithms for geodesics*, §6).
-
-`buffer` is geodesic: a point buffers to a ring of true geodesic destinations,
-and a line or an area to a union of geodesic stadiums, one per piece of every
-edge, so 500 m is 500 m in every direction at any latitude. `buffer_geodesic`
-is the same operation under its old name. Buffer vertex counts follow a
-tolerance: `-tolerance`, default 0.5% of the radius.
+Areas and lengths are on the WGS84 ellipsoid, not a plane: a perimeter is the
+sum of its segments' geodesic lengths, and an area is the ellipsoid's area for
+the ring as drawn. `buffer` is geodesic too, so a radius means the same in every
+direction at every latitude; `buffer_geodesic` is the old name for it. Vertex
+counts follow a tolerance: `-tolerance`, default 0.5% of the radius.
 
 REST `POST /v1/geometry`, MCP `geometry_op`.
 
@@ -431,7 +426,7 @@ ov:<kind>:<id>                needs hint_lat and hint_lon
 $ ./whereami poi -lat 37.738478 -lon -122.144079 -radius 300 -name koolfi -json | jq -r .items[0].handle
 ove:place:9fe29ef4-d2ab-4fc8-acfd-c49a3e9828e6;9q9nsw1
 $ ./whereami analyze -op buffer -handle 'ove:place:9fe29ef4-…;9q9nsw1' -meters 150
-buffer: 70233 m2  941 m  source place  ref geo_aed1513ef502
+buffer: 70233 m2 (0.0702 km2)  941 m perimeter/length  33 vertices  within 0.75 m of a true circle  source place  ref geo_b261f034a9e3
 ```
 
 | id | from | resolves to |
@@ -508,11 +503,13 @@ Errors are returned as `isError` results, not protocol errors.
 
 ## Limits
 
-- Areas, lengths, buffers and simplification are on the WGS84 ellipsoid.
-  Intersect, union and difference cross the lon/lat polylines directly, which is
-  exact — (lon, lat) maps one-to-one onto the surface, so the set of crossing
-  points is the same set as on the ellipsoid — but the shapes they hand back have
-  edges straight in lon/lat, because that is what GeoJSON means by a polygon.
+- Areas, lengths, buffers and simplification are on the WGS84 ellipsoid. A
+  polygon's area is the ellipsoid's area for the ring as drawn, edges straight
+  in lon/lat; a buffer's area also counts its arcs, so it is a little larger
+  than the drawn polygon encloses.
+- Intersect, union and difference return shapes whose edges are straight in
+  lon/lat, which is what GeoJSON means by a polygon. Their area and perimeter
+  are then measured on the ellipsoid.
 - A self-intersecting polygon is rejected, not repaired, so bad input fails
   loudly.
 - Isochrone shapes are convex hulls, so they fill in bays and other inlets.
@@ -543,8 +540,9 @@ cmd/whereami          one file per command: whoami poi categories reverse geocod
 internal/overture     catalog, HTTP fetcher, block cache, parquet reading
 internal/pmtiles      PMTiles v3: tile ids, directories, tiles
 internal/mvt          Mapbox vector tiles
-internal/geo          rect, distance, WKB, point in polygon
-internal/geom         geometry engine: buffer, overlay, area, geodesic
+internal/geo          the ellipsoid: rects, distances, geodesic area and circles,
+                      WKB, point in polygon
+internal/geom         geometry engine: buffer, overlay, simplify, measure
 internal/where        the operations: whoami · poi · reverse · geocode · index ·
                       scan · transport · router · cost · shapes · transit
 internal/transit      the Mobility Database catalog, GTFS parsing, the stop and
