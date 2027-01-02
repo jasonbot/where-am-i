@@ -32,13 +32,17 @@ go build -o whereami ./cmd/whereami
 
 Overture publishes its data on a public bucket that answers plain HTTP reads.
 Point queries read Overture's PMTiles archives. Area and bulk queries read
-GeoParquet. Everything downloaded is cached on disk, so a second run over the
-same ground costs nothing. See [Where the cache lives](#where-the-cache-lives).
+GeoParquet. Everything downloaded is cached on disk, so a second query over an
+area already read makes no network requests and answers in milliseconds. See
+[Where the cache lives](#where-the-cache-lives).
 
-Transit answers read a second source: the
-[Mobility Database](https://mobilitydatabase.org) catalog of GTFS feeds, and the
-feeds themselves from each publisher, AC Transit's out of its open-data portal.
-They land in `$WHEREAMI_CACHE/transit`; [Transit](#transit) has the rest.
+Transit needs a second source. Overture maps streets, places and administrative
+areas, and says nothing about which vehicles run over them, where they stop or
+when: that is published by each transit authority as GTFS. So the transit
+answers read the [Mobility Database](https://mobilitydatabase.org) catalog of
+GTFS feeds, and the feeds themselves from each publisher; AC Transit publishes
+its own out of an open-data portal rather than as a zip. They land in
+`$WHEREAMI_CACHE/transit`, and [Transit](#transit) has the rest.
 
 `./whereami warm` pulls a box ahead of time. `./whereami prune` keeps the cache
 under a size limit. Both are described below.
@@ -95,7 +99,8 @@ REST `GET/POST /v1/poi`, MCP `poi_search`.
 ### Categories
 
 Which categories exist, what they are called, and what sits under what. The list
-comes from Overture's published taxonomy, not from the place data.
+comes from Overture's published taxonomy file rather than from the place data,
+so it costs one small download instead of a scan.
 
 ```sh
 $ ./whereami categories -q dive
@@ -259,8 +264,12 @@ category, the area, and the density. REST `POST /v1/stats`, MCP `poi_stats`.
 
 ### Transit
 
-Overture says where a place is; the transit verbs say what leaves it. They read
-the GTFS feeds in the [Mobility Database](https://mobilitydatabase.org) catalog.
+Overture carries no transit data: it maps the streets, but not the services
+that run on them, so it cannot say where a bus stops or when it leaves.
+Schedules are published by each transit authority as a GTFS feed, so the transit
+verbs read the feeds listed in the
+[Mobility Database](https://mobilitydatabase.org) catalog, and download an
+authority's own feed the first time it is asked about.
 
 ```sh
 $ ./whereami transit agencies -lat 34.05 -lon -118.25
@@ -302,7 +311,8 @@ is one-way.
 lists the scheduled calls from then on, soonest first, with the minutes away.
 `-mode arrivals` lists what sets down there instead, and `-mode all` both. Every
 event carries `pickup` and `dropoff`: a drop-off-only call is not a departure.
-Times past 24:00 belong to the previous service date, as GTFS means them to.
+Times past 24:00 belong to the previous service date, which is how GTFS writes
+a call after midnight.
 
 `route` plans a journey on the published schedule: it searches forward from a
 departure moment over the feeds that cover both ends, then measures the walking
@@ -500,8 +510,9 @@ Errors are returned as `isError` results, not protocol errors.
   windows, and times are free flow. Region by region only, not a whole country.
 - A large polygon search reads everything it touches, so continental polygons
   are slow.
-- Airport codes come from OurAirports, which covers airports only. A heritage
-  site is found by name with `near`.
+- Airport codes come from OurAirports, a separate dataset, because Overture
+  carries no IATA or ICAO code. OurAirports lists airports only, so a heritage
+  site that shares an airport's name is found by name with `near`.
 - Same-name places rank by population. That is right for Oakland and wrong for a
   small town that shares a name with a big city.
 - Overture data is CDLA-Permissive-2.0 and comes from OpenStreetMap, so routes

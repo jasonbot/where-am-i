@@ -117,11 +117,12 @@ parquet blocks, PMTiles, the name index, and the category taxonomy JSON.
 `poi -near <name>` needs the division name index; build it once with
 `./whereami index` (~16 s, 490 MB).
 
-Transit keeps its own cache under `$WHEREAMI_CACHE/transit`: the
-MobilityData/mobility-database-catalogs manifests, unpacked from the repository's
-source archive on first agency search (no git binary needed; `WHEREAMI_CATALOG_TARBALL`
-points it at a mirror), and one downloaded, indexed GTFS feed per authority under
-`feeds/mdb-<id>/`. It is not
+Transit is not in Overture: schedules are published by each authority as GTFS,
+so transit reads them from a second catalog. That cache lives under
+`$WHEREAMI_CACHE/transit`: the MobilityData/mobility-database-catalogs manifests,
+unpacked from the repository's source archive on first agency search (no git
+binary needed; `WHEREAMI_CATALOG_TARBALL` points it at a mirror), and one
+downloaded, indexed GTFS feed per authority under `feeds/mdb-<id>/`. It is not
 touched by `prune`. A feed re-downloads when its zip is a month old; if its
 calendar has run out, `transit_feed -refresh` gets a current one.
 
